@@ -126,7 +126,7 @@ Click the island to open a **four-page panel**: Overview · Apps (top CPU/RAM) �
 
 ## 📦 Install
 
-1. Download **OpenTaskbar-Setup.exe** from the [latest release](https://github.com/AbdUlkaderAlmalky/open-taskbar/releases/latest)
+1. Download **OpenTaskbar-Setup-x.y.z.exe** from the [latest release](https://github.com/AbdUlkaderAlmalky/open-taskbar/releases/latest)
 2. Run it. No admin rights needed, and .NET is bundled.
 3. Enjoy. Right-click the dock or the island for settings.
 
