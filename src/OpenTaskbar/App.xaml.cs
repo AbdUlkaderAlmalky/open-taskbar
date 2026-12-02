@@ -1,0 +1,321 @@
+﻿using System;
+using System.Diagnostics;
+using System.Windows.Interop;
+using System.Linq;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using OpenTaskbar.Core;
+using OpenTaskbar.Dock;
+using OpenTaskbar.Glass;
+using OpenTaskbar.Island;
+using OpenTaskbar.Services;
+using OpenTaskbar.Settings;
+
+namespace OpenTaskbar
+{
+    public partial class App : Application
+    {
+        private static Mutex _mutex;
+        private static EventWaitHandle _showSignal;
+        /// <summary>One dock + menu bar + island per connected display.</summary>
+        public sealed class ScreenSet
+        {
+            public ScreenRef Screen;
+            public DockWindow Dock;
+            public MenuBar.MenuBarWindow MenuBar;
+            public IslandWindow Island;
+            public bool Active = true;
+        }
+        private static readonly List<ScreenSet> _sets = new();
+        private static IEnumerable<ScreenSet> ActiveSets => _sets.Where(s => s.Active);
+        private static ScreenSet PrimarySet => ActiveSets.FirstOrDefault(s => s.Screen.Primary) ?? ActiveSets.FirstOrDefault();
+        public static DockWindow Dock => PrimarySet?.Dock;
+        public static IslandWindow Island => PrimarySet?.Island;
+        public static MenuBar.MenuBarWindow MenuBar => PrimarySet?.MenuBar;
+        public static IEnumerable<IslandWindow> Islands => ActiveSets.Select(s => s.Island);
+
+        /// <summary>The island that shows banners/HUDs: the one on the display with the mouse.</summary>
+        public static IslandWindow ToastTarget => ActiveSets.FirstOrDefault(s => s.Island.HasCursor)?.Island ?? Island;
+        private static WindowTracker _sharedTracker;
+        private static DispatcherTimer _screenDebounce;
+        private static bool _lastAllDisplays;
+        private static SettingsWindow _settings;
+        private WindowTracker _tracker;
+        private bool _primary;
+
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            if (e.Args.Length == 3 && e.Args[0] == "--dump-icon")
+            {
+                // diagnostics: OpenTaskbar --dump-icon <file> <out.png>
+                if (Interop.ShellHelper.GetIcon(e.Args[1], 128) is System.Windows.Media.Imaging.BitmapSource bs)
+                {
+                    var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bs));
+                    using var fs = File.Create(e.Args[2]);
+                    enc.Save(fs);
+                }
+                Shutdown();
+                return;
+            }
+            if (e.Args.Length == 2 && e.Args[0] == "--set-startup")
+            {
+                // used by the installer / uninstaller: OpenTaskbar --set-startup on|off
+                AppSettings.Load();
+                AppSettings.Current.StartWithWindows = e.Args[1] == "on";
+                if (e.Args[1] == "on") AppSettings.SaveNow();   // "off" runs at uninstall: don't recreate settings
+                ApplyStartup();
+                // never leave the Windows taskbar hidden (e.g. uninstalling after a crash)
+                if (e.Args[1] == "off" && !Mutex.TryOpenExisting("OpenTaskbar.SingleInstance", out _)) TaskbarController.RecoverFromCrash();
+                Shutdown();
+                return;
+            }
+            _mutex = new Mutex(true, "OpenTaskbar.SingleInstance", out bool first);
+            _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "OpenTaskbar.ShowSettings");
+            var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "OpenTaskbar.Quit");
+            bool quit = e.Args.Length > 0 && e.Args[0] == "--quit";
+            if (!first || quit)
+            {
+                if (quit)
+                {
+                    quitSignal.Set();   // ask the running instance to exit cleanly
+                    // nothing was running (e.g. it had been killed): undo what it left behind
+                    if (first) { AppSettings.Load(); TaskbarController.RecoverFromCrash(); }
+                }
+                else
+                {
+                    // we hold the foreground right (the user just launched us): pass it on so the
+                    // running instance's Settings window can come to the front
+                    Interop.Native.AllowSetForegroundWindow(-1);
+                    _showSignal.Set();   // ask the running instance to open its settings
+                }
+                Shutdown();
+                return;
+            }
+            _primary = true;
+            new Thread(() => { quitSignal.WaitOne(); Current?.Dispatcher.BeginInvoke(new Action(() => Current.Shutdown())); }) { IsBackground = true }.Start();
+
+            DispatcherUnhandledException += (s, ex) => { Log(ex.Exception); ex.Handled = true; };
+            AppDomain.CurrentDomain.UnhandledException += (s, ex) => { Log(ex.ExceptionObject as Exception); TaskbarController.Restore(); SystemTray.Stop(); };
+            AppDomain.CurrentDomain.ProcessExit += (s, ex) => TaskbarController.Restore();
+
+            base.OnStartup(e);
+            AppSettings.Load();
+            try { Directory.CreateDirectory(AppSettings.Folder); File.WriteAllText(Path.Combine(AppSettings.Folder, "startup.log"), $"{DateTime.Now:u} settings loaded from: {AppSettings.LoadedFrom}\n"); } catch { }
+            TaskbarController.RecoverFromCrash();
+
+            try { _ = CompositionHost.Compositor; }
+            catch (Exception ex)
+            {
+                Log(ex);
+                MessageBox.Show("OpenTaskbar requires Windows 10 (1903) or newer with desktop composition.\n\n" + ex.Message, "OpenTaskbar");
+                Shutdown();
+                return;
+            }
+
+            ClaudeUsageService.Instance.Start();
+            SystemMonitor.Instance.Start();
+            MediaService.Instance.Start();
+            ClaudeActivityService.Instance.Start();
+            PrivacyService.Instance.Start();
+            VolumeService.Instance.Start();
+            DownloadsService.Instance.Start();
+            SystemTray.Start();
+
+            _tracker = new WindowTracker();
+            _sharedTracker = _tracker;
+            Appearance.Refresh();
+            _lastAllDisplays = AppSettings.Current.AllDisplays;
+            SyncScreens();
+            TaskbarController.Apply(AppSettings.Current.NativeTaskbar);
+            foreach (var s in ActiveSets) { s.Dock.RefreshAppBar(); s.MenuBar.RefreshAppBar(); }   // taskbar state change resets the work area
+            ApplyStartup();
+
+            // follow monitors being connected / disconnected / rearranged
+            var displayHook = new HwndSource(new HwndSourceParameters("OpenTaskbar.Displays") { Width = 0, Height = 0, WindowStyle = 0 });
+            displayHook.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
+            {
+                if (msg == 0x007E /*WM_DISPLAYCHANGE*/) { _screenDebounce.Stop(); _screenDebounce.Start(); }
+                if (msg == 0x001A /*WM_SETTINGCHANGE*/) Current.Dispatcher.BeginInvoke(new Action(Appearance.Refresh));   // light / dark switched
+                return IntPtr.Zero;
+            });
+            _screenDebounce = new DispatcherTimer(TimeSpan.FromMilliseconds(1500), DispatcherPriority.Background, (s, ev) => { _screenDebounce.Stop(); SyncScreens(); }, Dispatcher) { IsEnabled = false };
+
+            AppSettings.Changed += () =>
+            {
+                TaskbarController.Apply(AppSettings.Current.NativeTaskbar);
+                ApplyStartup();
+                if (_lastAllDisplays != AppSettings.Current.AllDisplays) { _lastAllDisplays = AppSettings.Current.AllDisplays; SyncScreens(); }
+                Appearance.Refresh();
+                ApplyAccent();
+            };
+            ApplyAccent();
+
+            // global shortcuts: Spotlight (Alt+Space), Mission Control (Ctrl+Alt+Up) — only claimed while
+            // the feature is on, so turning it off gives the key back to Windows / other apps
+            ApplyHotkeys();
+            AppSettings.Changed += ApplyHotkeys;
+
+            // second-instance launches bring up the settings window
+            var t = new Thread(() =>
+            {
+                while (true)
+                {
+                    _showSignal.WaitOne();
+                    Current?.Dispatcher.BeginInvoke(new Action(() => { foreach (var i in Islands) i.ShowAgain(); OpenSettings(); }));
+                }
+            }) { IsBackground = true };
+            t.Start();
+
+            if (e.Args.Length > 0 && e.Args[0] == "--settings") OpenSettings();
+            if (e.Args.Length > 0 && e.Args[0] == "--selftest")
+            {
+                // diagnostics: exercise every setting once everything is up
+                var t2 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                t2.Tick += async (s, ev) => { t2.Stop(); await SelfTest.Run(); };
+                t2.Start();
+            }
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            if (!_primary) { base.OnExit(e); return; }   // helper instances (--quit, second launch) must not touch state
+            TaskbarController.Restore();
+            Hotkeys.UnregisterAll();
+            SystemTray.Stop();
+            AppSettings.SaveNow();
+            foreach (var s in _sets) { try { s.Dock.Close(); s.Island.Close(); s.MenuBar.Close(); } catch { } }
+            _tracker?.Dispose();
+            base.OnExit(e);
+        }
+
+        /// <summary>Creates, moves, hides or revives a screen set for every display.</summary>
+        private static void SyncScreens()
+        {
+            var screens = Interop.Native.Screens();
+            bool all = AppSettings.Current.AllDisplays;
+            var wanted = screens.Where(s => all || s.primary).ToList();
+            if (wanted.Count == 0 && screens.Count > 0) wanted.Add(screens[0]);
+            foreach (var (device, info, primary) in wanted)
+            {
+                var set = _sets.FirstOrDefault(x => x.Screen.Device == device);
+                if (set == null)
+                {
+                    var sr = new ScreenRef(device, info, primary);
+                    set = new ScreenSet
+                    {
+                        Screen = sr,
+                        Dock = new DockWindow(_sharedTracker, sr),
+                        Island = new IslandWindow(sr),
+                        MenuBar = new MenuBar.MenuBarWindow(_sharedTracker, sr)
+                    };
+                    set.Dock.Island = set.Island; set.Dock.MenuBar = set.MenuBar; set.MenuBar.Island = set.Island;
+                    _sets.Add(set);
+                    set.Dock.Start();
+                    set.MenuBar.Start();
+                    set.Island.Start();
+                    set.Island.RaiseAbove();
+                }
+                else
+                {
+                    if (!set.Active) { set.Active = true; set.Dock.SetActive(true); set.MenuBar.SetActive(true); set.Island.SetActive(true); }
+                    set.Dock.Relocate(); set.MenuBar.Relocate(); set.Island.Relocate();
+                    set.Island.RaiseAbove();
+                }
+            }
+            foreach (var set in _sets.Where(s => s.Active && !wanted.Any(w => w.device == s.Screen.Device)))
+            {
+                set.Active = false;
+                set.Dock.SetActive(false); set.MenuBar.SetActive(false); set.Island.SetActive(false);
+            }
+        }
+
+        private static (bool spot, bool mission)? _hotkeysFor;
+
+        private static void ApplyHotkeys()
+        {
+            var want = (AppSettings.Current.SpotlightEnabled, AppSettings.Current.MissionControlEnabled);
+            if (_hotkeysFor == want) return;
+            _hotkeysFor = want;
+            Hotkeys.UnregisterAll();
+            if (want.Item1 && !Hotkeys.Register(Hotkeys.Alt, 0x20, OpenSpotlight))
+                Log(new Exception("Alt+Space is already used by another app; Spotlight is available from the menu bar search icon."));
+            if (want.Item2 && !Hotkeys.Register(Hotkeys.Ctrl | Hotkeys.Alt, 0x26, () => OpenMissionControl(null)))
+                Log(new Exception("Ctrl+Alt+Up is already used by another app; Mission Control is available from the menu bar."));
+        }
+
+        /// <summary>The accent colour is used by menus, sliders, highlights… across every window.</summary>
+        private static void ApplyAccent() => Current.Resources["AccentBrush"] = new System.Windows.Media.SolidColorBrush(Theme.Accent);
+
+        private static Spotlight.SpotlightWindow _spotlight;
+        private static readonly Dictionary<string, MissionControl.MissionControlWindow> _mission = new();
+
+        public static void OpenSpotlight()
+        {
+            _spotlight ??= new Spotlight.SpotlightWindow();
+            _spotlight.Toggle();
+        }
+
+        /// <summary>Mission Control on the given display (or the one with the mouse).</summary>
+        public static void OpenMissionControl(ScreenRef screen)
+        {
+            if (screen == null)
+            {
+                Interop.Native.GetCursorPos(out var c);
+                screen = ActiveSets.FirstOrDefault(s => s.Screen.Contains(c.X, c.Y))?.Screen ?? PrimarySet?.Screen;
+            }
+            if (screen == null) return;
+            if (!_mission.TryGetValue(screen.Device, out var mc)) _mission[screen.Device] = mc = new MissionControl.MissionControlWindow(_sharedTracker, screen);
+            mc.Toggle();
+        }
+
+        public static void OpenSettings(string section = null)
+        {
+            if (_settings == null || !_settings.IsLoaded)
+            {
+                _settings = new SettingsWindow();
+                _settings.Closed += (s, e) => _settings = null;
+                _settings.Show();
+            }
+            if (section != null) _settings.Navigate(section);
+            if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
+            _settings.Activate();
+        }
+
+        public static void ReopenSettings(string section)
+        {
+            _settings?.Close();
+            _settings = null;
+            Current.Dispatcher.BeginInvoke(new Action(() => OpenSettings(section)), DispatcherPriority.Background);
+        }
+
+        private static void ApplyStartup()
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
+                if (k == null) return;
+                var exe = Environment.ProcessPath;
+                if (AppSettings.Current.StartWithWindows) k.SetValue("OpenTaskbar", $"\"{exe}\"");
+                else if (k.GetValue("OpenTaskbar") != null) k.DeleteValue("OpenTaskbar");
+            }
+            catch { }
+        }
+
+        public static void Log(Exception ex)
+        {
+            if (ex == null) return;
+            try
+            {
+                Directory.CreateDirectory(AppSettings.Folder);
+                File.AppendAllText(Path.Combine(AppSettings.Folder, "error.log"), $"[{DateTime.Now:u}] {ex}\n\n");
+            }
+            catch { }
+            Debug.WriteLine(ex);
+        }
+    }
+}
