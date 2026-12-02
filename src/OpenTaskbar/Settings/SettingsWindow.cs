@@ -374,10 +374,47 @@ namespace OpenTaskbar.Settings
             t.TextAlignment = TextAlignment.Center; t.MaxWidth = 480;
             hero.Children.Add(t);
             p.Children.Add(hero);
+            p.Children.Add(UpdatesGroup());
             var open = new Button { Content = L.T("openDataFolder"), Style = (Style)FindResource("PillButton"), HorizontalAlignment = HorizontalAlignment.Center };
             open.Click += (s, e) => { System.IO.Directory.CreateDirectory(AppSettings.Folder); Process.Start("explorer.exe", AppSettings.Folder); };
             p.Children.Add(open);
             return p;
+        }
+
+        /// <summary>Update status with check / download buttons; follows <see cref="UpdateService"/> live.</summary>
+        private FrameworkElement UpdatesGroup()
+        {
+            var u = UpdateService.Instance;
+            var status = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            var check = new Button { Content = L.T("updateCheck"), Style = (Style)FindResource("PillButton") };
+            var download = new Button { Content = L.T("updateDownload"), Style = (Style)FindResource("PillButton"), Margin = new Thickness(8, 0, 0, 0) };
+            var notes = new Button { Content = L.T("updateNotes"), Style = (Style)FindResource("PillButton"), Margin = new Thickness(8, 0, 0, 0) };
+            check.Click += async (s, e) => await u.CheckAsync(announce: false);
+            download.Click += (s, e) => u.OpenDownload();
+            notes.Click += (s, e) => u.OpenReleasePage();
+
+            void Refresh()
+            {
+                status.Text = u.Checking ? L.T("updateChecking")
+                    : u.Available ? string.Format(L.T("updateNew"), UpdateService.Format(u.Latest))
+                    : u.Failed ? L.T("updateFailed")
+                    : u.Latest != null ? L.T("updateLatest") : "";
+                status.Foreground = new SolidColorBrush(u.Available ? Theme.Accent : Color.FromArgb(0xB0, 255, 255, 255));
+                status.Visibility = status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                check.IsEnabled = !u.Checking;
+                check.Visibility = u.Available ? Visibility.Collapsed : Visibility.Visible;
+                download.Visibility = notes.Visibility = u.Available ? Visibility.Visible : Visibility.Collapsed;
+            }
+            Action onChanged = () => Dispatcher.BeginInvoke(new Action(Refresh));
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { check, download, notes } };
+            var row = new DockPanel { Margin = new Thickness(16, 12, 16, 12) };
+            DockPanel.SetDock(buttons, System.Windows.Controls.Dock.Right);
+            row.Children.Add(buttons);
+            row.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = "OpenTaskbar " + UpdateService.Format(UpdateService.Current), FontSize = 13 }, status } });
+            row.Loaded += (s, e) => { u.Changed -= onChanged; u.Changed += onChanged; Refresh(); };
+            row.Unloaded += (s, e) => u.Changed -= onChanged;
+            Refresh();
+            return Group(L.T("updates"), row, Toggle(L.T("updateAuto"), () => AppSettings.Current.CheckForUpdates, v => AppSettings.Current.CheckForUpdates = v));
         }
 
         private FrameworkElement GlassGroup(GlassSettings g, bool island = false)

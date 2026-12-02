@@ -120,6 +120,8 @@ namespace OpenTaskbar.Core
     {
         public string Language { get; set; } = "ar";
         public bool StartWithWindows { get; set; }
+        /// <summary>Look for a newer release on GitHub and offer the download.</summary>
+        public bool CheckForUpdates { get; set; } = true;
         public NativeTaskbarMode NativeTaskbar { get; set; } = NativeTaskbarMode.Hide;
         public bool HideInFullscreen { get; set; } = true;
         /// <summary>Dock, menu bar and island on every connected display (otherwise the main one only).</summary>

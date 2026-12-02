@@ -2,7 +2,7 @@
 ; Expects the self-contained build in dist\app (see README).
 
 #define AppName "OpenTaskbar"
-#define AppVer "1.0.0"
+#define AppVer "1.1.0"
 #define AppExe "OpenTaskbar.exe"
 #define HasArabic FileExists(AddBackslash(CompilerPath) + "Languages\Arabic.isl")
 

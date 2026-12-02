@@ -621,6 +621,11 @@ namespace OpenTaskbar.Island
         private void ShowMenu()
         {
             var m = Theme.Menu();
+            if (Services.UpdateService.Instance.Available)
+            {
+                m.Items.Add(Theme.MenuItem(string.Format(L.T("updateMenu"), Services.UpdateService.Format(Services.UpdateService.Instance.Latest)), Services.UpdateService.Instance.OpenReleasePage, "\uE896"));
+                m.Items.Add(new Separator());
+            }
             AddTimerItems(m);
             m.Items.Add(new Separator());
             m.Items.Add(Theme.MenuItem(L.T("islandSettings"), () => App.OpenSettings("island"), ""));

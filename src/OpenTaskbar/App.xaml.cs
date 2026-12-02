@@ -124,6 +124,7 @@ namespace OpenTaskbar
             PrivacyService.Instance.Start();
             VolumeService.Instance.Start();
             DownloadsService.Instance.Start();
+            UpdateService.Instance.Start();
             SystemTray.Start();
 
             _tracker = new WindowTracker();
@@ -171,7 +172,7 @@ namespace OpenTaskbar
             }) { IsBackground = true };
             t.Start();
 
-            if (e.Args.Length > 0 && e.Args[0] == "--settings") OpenSettings();
+            if (e.Args.Length > 0 && e.Args[0] == "--settings") OpenSettings(e.Args.Length > 1 ? e.Args[1] : null);   // e.g. --settings about
             if (e.Args.Length > 0 && e.Args[0] == "--selftest")
             {
                 // diagnostics: exercise every setting once everything is up

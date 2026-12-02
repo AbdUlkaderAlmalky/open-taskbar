@@ -118,6 +118,7 @@ Click the island to open a **four-page panel**: Overview · Apps (top CPU/RAM) �
 - 🌗 **Light & dark** themes with any accent color
 - 🌍 **Arabic & English** UI with full right-to-left support, using the Cairo typeface
 - 🔁 **Start with Windows**, and a crash-safe restore of the original taskbar
+- 🔔 **Update notifications**: new GitHub releases show up as a banner in the island, with a one-click download
 
 </details>
 

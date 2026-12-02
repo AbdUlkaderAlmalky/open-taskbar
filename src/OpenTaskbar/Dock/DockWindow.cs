@@ -738,6 +738,12 @@ namespace OpenTaskbar.Dock
 
         private void AddDockEntries(ContextMenu m)
         {
+            var update = Services.UpdateService.Instance;
+            if (update.Available)
+            {
+                m.Items.Add(Theme.MenuItem(string.Format(L.T("updateMenu"), Services.UpdateService.Format(update.Latest)), update.OpenReleasePage, "\uE896"));
+                m.Items.Add(new Separator());
+            }
             m.Items.Add(Theme.MenuItem(L.T("dockSettings"), () => App.OpenSettings("dock"), ""));
             m.Items.Add(Theme.MenuItem(L.T("islandSettings"), () => App.OpenSettings("island"), ""));
             m.Items.Add(new Separator());

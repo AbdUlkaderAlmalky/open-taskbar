@@ -141,6 +141,7 @@ namespace OpenTaskbar.Island
             FocusTimer.Instance.Finished += OnTimerFinished;
             DownloadsService.Instance.Changed += RefreshData;
             DownloadsService.Instance.Completed += OnDownloadCompleted;
+            UpdateService.Instance.Found += OnUpdateFound;
             VolumeService.Instance.VolumeChanged += OnVolume;
             VolumeService.Instance.BrightnessChanged += OnBrightness;
             PrivacyService.Instance.Changed += () => Dirty();
@@ -385,6 +386,18 @@ namespace OpenTaskbar.Island
             var icon = new Image { Source = Interop.ShellHelper.GetIcon(path, 96), Width = 44, Height = 44 };
             ShowToast(icon, L.T("downloadDone"), System.IO.Path.GetFileName(path), Glyph("", 18, Color.FromArgb(0xC0, 255, 255, 255)), 5,
                 () => { try { Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch { } });
+        }
+
+        private void OnUpdateFound()
+        {
+            var u = UpdateService.Instance;
+            var badge = new Border
+            {
+                Width = 40, Height = 40, CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(Theme.Accent),
+                Child = Glyph("\uE896", 20, Colors.White)
+            };
+            ShowToast(badge, L.T("updateAvailable"), string.Format(L.T("updateTap"), UpdateService.Format(u.Latest)),
+                      Glyph("\uE8A7", 18, Color.FromArgb(0xC0, 255, 255, 255)), 8, u.OpenReleasePage);
         }
 
         // ------------------------------------------------------------------ HUDs
