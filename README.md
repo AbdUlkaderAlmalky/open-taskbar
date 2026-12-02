@@ -9,7 +9,7 @@ Real frosted glass · spring physics · a living Dynamic Island · built for 120
 
 <br/>
 
-[![Download](https://img.shields.io/badge/Download-v1.0.0-0A84FF?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/AbdUlkaderAlmalky/open-taskbar/releases/download/v1.0.0/OpenTaskbar-Setup-1.0.0.exe)
+[![Download](https://img.shields.io/badge/Download-latest-0A84FF?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/AbdUlkaderAlmalky/open-taskbar/releases/latest)
 [![Release](https://img.shields.io/github/v/release/AbdUlkaderAlmalky/open-taskbar?style=for-the-badge&color=30D158&label=latest)](https://github.com/AbdUlkaderAlmalky/open-taskbar/releases)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-00A4EF?style=for-the-badge&logo=windows&logoColor=white)](#-requirements)
@@ -126,7 +126,7 @@ Click the island to open a **four-page panel**: Overview · Apps (top CPU/RAM) �
 
 ## 📦 Install
 
-1. Download **[OpenTaskbar-Setup-1.0.0.exe](https://github.com/AbdUlkaderAlmalky/open-taskbar/releases/download/v1.0.0/OpenTaskbar-Setup-1.0.0.exe)**
+1. Download **OpenTaskbar-Setup.exe** from the [latest release](https://github.com/AbdUlkaderAlmalky/open-taskbar/releases/latest)
 2. Run it. No admin rights needed, and .NET is bundled.
 3. Enjoy. Right-click the dock or the island for settings.
 
