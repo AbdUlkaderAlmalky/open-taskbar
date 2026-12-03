@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using OpenTaskbar.Core;
 using OpenTaskbar.Services;
 
@@ -142,6 +143,7 @@ namespace OpenTaskbar.Island
             DownloadsService.Instance.Changed += RefreshData;
             DownloadsService.Instance.Completed += OnDownloadCompleted;
             UpdateService.Instance.Found += OnUpdateFound;
+            _panel.CloseRequested += () => { if (_mode == IslandMode.Expanded) SetMode(ResolveIdleMode()); };
             VolumeService.Instance.VolumeChanged += OnVolume;
             VolumeService.Instance.BrightnessChanged += OnBrightness;
             PrivacyService.Instance.Changed += () => Dirty();
@@ -388,6 +390,34 @@ namespace OpenTaskbar.Island
                 () => { try { Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch { } });
         }
 
+        // ------------------------------------------------------------------ clipboard (opened by shortcut)
+        private DispatcherTimer _outsideWatch;
+        private bool _outsideWasDown;
+
+        /// <summary>
+        /// Opens the clipboard page. Opened from the keyboard the cursor may be anywhere, so it closes on
+        /// a click outside the island or Escape rather than on mouse-leave.
+        /// </summary>
+        public void OpenClipboard()
+        {
+            if (!IsVisible || _fullscreenHidden) return;
+            _toastTimer.Stop();
+            if (_mode != IslandMode.Expanded) SetMode(IslandMode.Expanded);
+            _panel.ShowClipboard();
+            _outsideWasDown = true;
+            _outsideWatch ??= new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Input, (s, e) => WatchOutside(), Dispatcher);
+            _outsideWatch.Start();
+        }
+
+        private void WatchOutside()
+        {
+            if (_mode != IslandMode.Expanded) { _outsideWatch.Stop(); return; }
+            if ((GetAsyncKeyState(0x1B) & 0x8000) != 0) { SetMode(ResolveIdleMode()); return; }
+            bool down = (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0;
+            bool pressed = down && !_outsideWasDown;
+            _outsideWasDown = down;
+            if (pressed && !CursorOverPill()) SetMode(ResolveIdleMode());
+        }
         private void OnUpdateFound()
         {
             var u = UpdateService.Instance;

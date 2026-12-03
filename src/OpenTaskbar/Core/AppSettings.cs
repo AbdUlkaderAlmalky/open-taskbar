@@ -137,6 +137,8 @@ namespace OpenTaskbar.Core
         public bool MissionControlEnabled { get; set; } = true;
         /// <summary>Menu-bar status icons open OpenTaskbar's Control Center (otherwise Windows quick settings).</summary>
         public bool ControlCenterEnabled { get; set; } = true;
+        /// <summary>Remember copied text / images / files (in memory only) for the island's clipboard page (Ctrl+Alt+V).</summary>
+        public bool ClipboardHistory { get; set; } = true;
         /// <summary>Files parked on the island's shelf.</summary>
         public List<string> Shelf { get; set; } = new();
         public DockSettings Dock { get; set; } = new();

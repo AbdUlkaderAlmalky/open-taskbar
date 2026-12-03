@@ -17,7 +17,7 @@ namespace OpenTaskbar.Island
     internal sealed class ExpandedPanel : Grid
     {
         public const double PanelHeight = 248;
-        private const int Pages = 4;
+        private const int Pages = 5;
         private readonly Canvas _viewport = new() { ClipToBounds = true };
         private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
         private readonly TranslateTransform _slide = new();
@@ -56,6 +56,8 @@ namespace OpenTaskbar.Island
             Children.Add(_viewport);
             Children.Add(_dots);
             FrameClock.Tick += Tick;
+            ClipboardService.Instance.Changed += () => { if (IsVisible) RefreshClipboard(); };
+            IsVisibleChanged += (s, e) => { if (IsVisible) RefreshClipboard(); };
             Rebuild();
         }
 
@@ -67,6 +69,7 @@ namespace OpenTaskbar.Island
             _strip.Children.Add(BuildApps());
             _strip.Children.Add(BuildClaude());
             _strip.Children.Add(BuildShelf());
+            _strip.Children.Add(BuildClipboard());
             _dots.Children.Clear();
             for (int i = 0; i < Pages; i++)
             {
@@ -345,6 +348,114 @@ namespace OpenTaskbar.Island
         }
 
         public void ShowShelf() => GoTo(3);
+        public void ShowClipboard() => GoTo(4);
+        /// <summary>The panel wants the island to collapse (e.g. before pasting into the app in front).</summary>
+        public event Action CloseRequested;
+
+        // ------------------------------------------------------------------ clipboard page
+        private StackPanel _clipList;
+        private TextBlock _clipEmpty;
+
+        private FrameworkElement BuildClipboard()
+        {
+            var root = new Grid { Margin = new Thickness(18, 14, 18, 4) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition());
+            var head = new DockPanel { Margin = new Thickness(4, 0, 4, 8) };
+            var clear = T(L.T("clearAll"), 12, FontWeights.Normal, Dim);
+            clear.Cursor = Cursors.Hand;
+            clear.MouseLeftButtonUp += (s, e) => { e.Handled = true; ClipboardService.Instance.Clear(); };
+            DockPanel.SetDock(clear, System.Windows.Controls.Dock.Right);
+            head.Children.Add(clear);
+            head.Children.Add(T(L.T("clipboard"), 15, FontWeights.SemiBold, Colors.White));
+            root.Children.Add(head);
+            _clipList = new StackPanel();
+            // (the wheel flips the island's pages; a long list scrolls with its scrollbar)
+            var scroller = new ScrollViewer { Content = _clipList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            _clipEmpty = T(AppSettings.Current.ClipboardHistory ? L.T("clipEmpty") : L.T("clipOff"), 12.5, FontWeights.Normal, Dim);
+            _clipEmpty.TextWrapping = TextWrapping.Wrap; _clipEmpty.TextAlignment = TextAlignment.Center;
+            _clipEmpty.HorizontalAlignment = HorizontalAlignment.Center; _clipEmpty.Margin = new Thickness(30, 40, 30, 0);
+            var body = new Grid { Children = { scroller, _clipEmpty } };
+            Grid.SetRow(body, 1);
+            root.Children.Add(body);
+            RefreshClipboard();
+            return root;
+        }
+
+        private void RefreshClipboard()
+        {
+            if (_clipList == null) return;
+            _clipList.Children.Clear();
+            var items = ClipboardService.Instance.Items;
+            foreach (var c in items.Where(x => x.Pinned).Concat(items.Where(x => !x.Pinned))) _clipList.Children.Add(ClipRow(c));
+            _clipEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private FrameworkElement ClipRow(ClipEntry c)
+        {
+            FrameworkElement lead;
+            string text;
+            if (c.Image != null)
+            {
+                lead = new Border { CornerRadius = new CornerRadius(5), ClipToBounds = true, Child = new Image { Source = c.Image, Height = 34, MaxWidth = 60, Stretch = Stretch.Uniform } };
+                text = $"{L.T("clipImage")}  {c.Image.PixelWidth}×{c.Image.PixelHeight}";
+            }
+            else if (c.Files != null)
+            {
+                lead = new Image { Source = Interop.ShellHelper.GetIcon(c.Files[0], 48), Width = 26, Height = 26 };
+                text = c.Files.Length == 1 ? System.IO.Path.GetFileName(c.Files[0]) : $"{c.Files.Length} {L.T("files")}";
+            }
+            else
+            {
+                lead = Glyph("", 14, Dim);
+                text = System.Text.RegularExpressions.Regex.Replace(c.Text.Trim(), @"\s+", " ");
+                if (text.Length > 160) text = text[..160];
+            }
+            var leadBox = new Border { Width = 60, Child = lead, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+            if (c.Image == null) { leadBox.Width = 30; lead.HorizontalAlignment = HorizontalAlignment.Center; }
+
+            var title = T(text, 12.5, FontWeights.Normal, Colors.White);
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            title.FlowDirection = Theme.DirOf(text);
+            title.TextAlignment = title.FlowDirection == L.Flow ? TextAlignment.Left : TextAlignment.Right;
+            title.VerticalAlignment = VerticalAlignment.Center;
+
+            var pin = Glyph(c.Pinned ? "" : "", 12, c.Pinned ? Theme.Accent : Dim);
+            var pinBox = new Border { Width = 26, Height = 26, Background = Brushes.Transparent, Child = pin, Cursor = Cursors.Hand, Opacity = c.Pinned ? 1 : 0 };
+            pinBox.MouseLeftButtonDown += (s, e) => e.Handled = true;
+            pinBox.MouseLeftButtonUp += (s, e) => { e.Handled = true; ClipboardService.Instance.TogglePin(c); };
+            var time = T(Ago(c.At), 10.5, FontWeights.Normal, Dim);
+            time.VerticalAlignment = VerticalAlignment.Center; time.Margin = new Thickness(6, 0, 2, 0);
+
+            var row = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(leadBox, System.Windows.Controls.Dock.Left);
+            DockPanel.SetDock(pinBox, System.Windows.Controls.Dock.Right);
+            DockPanel.SetDock(time, System.Windows.Controls.Dock.Right);
+            row.Children.Add(leadBox);
+            row.Children.Add(pinBox);
+            row.Children.Add(time);
+            row.Children.Add(title);
+            var cell = new Border { Child = row, Padding = new Thickness(8, 5, 4, 5), Margin = new Thickness(0, 0, 0, 2), CornerRadius = new CornerRadius(10), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = c.Text != null && c.Text.Length > 160 ? c.Text[..Math.Min(c.Text.Length, 600)] : null };
+            cell.MouseEnter += (s, e) => { cell.Background = new SolidColorBrush(Color.FromArgb(0x1E, 255, 255, 255)); pinBox.Opacity = 1; };
+            cell.MouseLeave += (s, e) => { cell.Background = Brushes.Transparent; pinBox.Opacity = c.Pinned ? 1 : 0; };
+            cell.MouseLeftButtonDown += (s, e) => e.Handled = true;
+            cell.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                CloseRequested?.Invoke();
+                ClipboardService.Instance.Paste(c);
+            };
+            return cell;
+        }
+
+        private static string Ago(DateTime t)
+        {
+            var d = DateTime.Now - t;
+            if (d.TotalSeconds < 60) return L.Arabic ? "الآن" : "now";
+            if (d.TotalMinutes < 60) return L.Arabic ? $"{(int)d.TotalMinutes} د" : $"{(int)d.TotalMinutes}m";
+            if (d.TotalHours < 24) return L.Arabic ? $"{(int)d.TotalHours} س" : $"{(int)d.TotalHours}h";
+            return t.ToString("d MMM", IslandWindow.Culture);
+        }
         public void ShowPage(int page) => GoTo(Math.Clamp(page, 0, Pages - 1));
 
         public void RefreshShelf()

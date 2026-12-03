@@ -41,6 +41,7 @@ namespace OpenTaskbar.Island
         private readonly Slot _compact = new(), _activity = new(), _toast = new(), _expanded = new();
         private IslandMode _mode = IslandMode.Compact;
         private bool _hovering, _fullscreenHidden, _userHidden;
+        private DateTime _lastWheelPage;
         private double _dpi = 1;
         private IntPtr _hwnd;
         private readonly DispatcherTimer _collapseTimer, _toastTimer, _hoverTimer, _secondTimer, _dwellTimer;
@@ -112,7 +113,19 @@ namespace OpenTaskbar.Island
             _pill.MouseLeave += (s, e) => { _hovering = false; _hoverTimer.Stop(); if (_mode == IslandMode.Expanded && S.AutoCollapse) _collapseTimer.Start(); UpdateTargets(); };
             _pill.MouseLeftButtonUp += (s, e) => { if (e.Handled) return; if (_mode == IslandMode.Toast && _toastAction != null) { var a = _toastAction; _toastAction = null; SetMode(ResolveIdleMode()); a(); return; } ToggleExpanded(); };
             _pill.MouseRightButtonUp += (s, e) => { e.Handled = true; ShowMenu(); };
-            _pill.MouseWheel += (s, e) => { if (_mode == IslandMode.Expanded) _panel.Scroll(e.Delta < 0 ? 1 : -1); else if (S.WheelVolume) VolumeService.Instance.Nudge(e.Delta > 0 ? 0.04f : -0.04f); };
+            // the wheel flips the expanded island's pages from anywhere on it (Preview: the lists inside
+            // would otherwise take it for their own scrolling); one page per notch, touchpads included
+            _pill.PreviewMouseWheel += (s, e) =>
+            {
+                if (_mode == IslandMode.Expanded)
+                {
+                    e.Handled = true;
+                    if ((DateTime.Now - _lastWheelPage).TotalMilliseconds < 280) return;
+                    _lastWheelPage = DateTime.Now;
+                    _panel.Scroll(e.Delta < 0 ? 1 : -1);
+                }
+                else if (S.WheelVolume) { e.Handled = true; VolumeService.Instance.Nudge(e.Delta > 0 ? 0.04f : -0.04f); }
+            };
 
             // collapse only if the cursor really left: reshaping the window while it expands can fire a
             // spurious MouseLeave, and a cursor that stays still never re-raises MouseEnter

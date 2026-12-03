@@ -125,6 +125,7 @@ namespace OpenTaskbar
             VolumeService.Instance.Start();
             DownloadsService.Instance.Start();
             UpdateService.Instance.Start();
+            ClipboardService.Instance.Start();
             SystemTray.Start();
 
             _tracker = new WindowTracker();
@@ -235,11 +236,11 @@ namespace OpenTaskbar
             }
         }
 
-        private static (bool spot, bool mission)? _hotkeysFor;
+        private static (bool spot, bool mission, bool clip)? _hotkeysFor;
 
         private static void ApplyHotkeys()
         {
-            var want = (AppSettings.Current.SpotlightEnabled, AppSettings.Current.MissionControlEnabled);
+            var want = (AppSettings.Current.SpotlightEnabled, AppSettings.Current.MissionControlEnabled, AppSettings.Current.ClipboardHistory);
             if (_hotkeysFor == want) return;
             _hotkeysFor = want;
             Hotkeys.UnregisterAll();
@@ -247,6 +248,8 @@ namespace OpenTaskbar
                 Log(new Exception("Alt+Space is already used by another app; Spotlight is available from the menu bar search icon."));
             if (want.Item2 && !Hotkeys.Register(Hotkeys.Ctrl | Hotkeys.Alt, 0x26, () => OpenMissionControl(null)))
                 Log(new Exception("Ctrl+Alt+Up is already used by another app; Mission Control is available from the menu bar."));
+            if (want.Item3 && !Hotkeys.Register(Hotkeys.Ctrl | Hotkeys.Alt, 0x56 /*V*/, () => ToastTarget?.OpenClipboard()))
+                Log(new Exception("Ctrl+Alt+V is already used by another app; the clipboard is available in the expanded island."));
         }
 
         /// <summary>The accent colour is used by menus, sliders, highlights… across every window.</summary>

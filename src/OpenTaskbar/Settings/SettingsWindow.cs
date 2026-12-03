@@ -184,7 +184,8 @@ namespace OpenTaskbar.Settings
                 Toggle(L.T("allDisplays"), () => A.AllDisplays, v => A.AllDisplays = v),
                 Toggle(L.T("spotlight"), () => A.SpotlightEnabled, v => A.SpotlightEnabled = v),
                 Toggle(L.T("missionControl"), () => A.MissionControlEnabled, v => A.MissionControlEnabled = v),
-                Toggle(L.T("controlCenterOn"), () => A.ControlCenterEnabled, v => A.ControlCenterEnabled = v)));
+                Toggle(L.T("controlCenterOn"), () => A.ControlCenterEnabled, v => A.ControlCenterEnabled = v),
+                Toggle(L.T("clipboardHistory"), () => A.ClipboardHistory, v => A.ClipboardHistory = v)));
             p.Children.Add(Group(null,
                 Segment(L.T("theme"), Enum<ThemeMode>("th"), () => A.Theme, v => A.Theme = v),
                 Segment(L.T("motion"), Enum<MotionStyle>("m"), () => A.Motion, v => A.Motion = v),
