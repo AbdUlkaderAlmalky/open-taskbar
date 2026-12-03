@@ -191,6 +191,7 @@ namespace OpenTaskbar.Settings
                 Segment(L.T("motion"), Enum<MotionStyle>("m"), () => A.Motion, v => A.Motion = v),
                 Slider(L.T("animSpeed"), 0.5, 2, () => A.AnimationSpeed, v => A.AnimationSpeed = v, v => $"{v:0.0}×"),
                 Toggle(L.T("adaptiveTint"), () => A.AdaptiveTint, v => A.AdaptiveTint = v),
+                Toggle(TimeTintLabel(), () => A.TimeTint, v => A.TimeTint = v),
                 Swatches(L.T("accent"), new[] { "#0A84FF", "#5E5CE6", "#BF5AF2", "#FF375F", "#FF9F0A", "#30D158", "#64D2FF", "#D97757" }, () => A.Accent, v => A.Accent = v)));
             var reset = new Button { Content = L.T("reset"), Style = (Style)FindResource("PillButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
             reset.Click += (s, e) => { AppSettings.Reset(); Navigate("general"); };
@@ -366,6 +367,16 @@ namespace OpenTaskbar.Settings
                 InfoRow(L.T("battery"), s.Battery >= 0 ? $"{s.Battery}%" + (s.Charging ? " ⚡" : "") : "AC")));
             return p;
         }
+
+        /// <summary>"Glass follows the time of day · Golden hour (sunrise 6:21 – sunset 17:02)".</summary>
+        private static string TimeTintLabel()
+        {
+            var (sr, ss) = TimeTheme.SunTimes(DateTime.Today);
+            string Hm(double m) => DateTime.Today.AddMinutes(m).ToString("h:mm", IslandWindowCulture());
+            return $"{L.T("timeTint")}  ·  {TimeTheme.PhaseName(DateTime.Now)}  ({L.T("tt.sunrise")} {Hm(sr)} – {L.T("tt.sunset")} {Hm(ss)})";
+        }
+
+        private static System.Globalization.CultureInfo IslandWindowCulture() => Island.IslandWindow.Culture;
 
         private FrameworkElement AboutPage()
         {

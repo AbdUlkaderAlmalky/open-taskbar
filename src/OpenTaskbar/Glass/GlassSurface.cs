@@ -100,6 +100,7 @@ namespace OpenTaskbar.Glass
                 tint = Core.AppSettings.Current.AdaptiveTint ? Core.Theme.Lerp(tint, baseLight, 0.85) : baseLight;
                 opacity = Math.Clamp(opacity + 0.32, 0.5, 0.85);
             }
+            Core.TimeTheme.Apply(ref tint, ref opacity, followTheme && Core.Appearance.Light);
             return new GlassMaterial
             {
                 Blur = g.Blur,

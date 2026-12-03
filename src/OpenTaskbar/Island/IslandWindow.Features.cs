@@ -148,6 +148,7 @@ namespace OpenTaskbar.Island
             VolumeService.Instance.BrightnessChanged += OnBrightness;
             PrivacyService.Instance.Changed += () => Dirty();
             WallpaperTint.Changed += ApplyMaterial;
+            TimeTheme.Changed += ApplyMaterial;
 
             // file shelf: drop files onto the island
             _pill.AllowDrop = true;

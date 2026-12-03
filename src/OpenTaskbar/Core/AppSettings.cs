@@ -135,6 +135,8 @@ namespace OpenTaskbar.Core
         public string Accent { get; set; } = "#0A84FF";
         /// <summary>Glass tint follows the wallpaper's colour.</summary>
         public bool AdaptiveTint { get; set; }
+        /// <summary>Glass colour follows the time of day (warm at sunset, darker at night).</summary>
+        public bool TimeTint { get; set; } = true;
         /// <summary>Light / dark look for the bar, dock and Spotlight (Auto follows Windows).</summary>
         public ThemeMode Theme { get; set; } = ThemeMode.Auto;
         public bool SpotlightEnabled { get; set; } = true;

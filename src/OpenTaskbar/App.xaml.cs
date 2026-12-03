@@ -126,6 +126,7 @@ namespace OpenTaskbar
             DownloadsService.Instance.Start();
             UpdateService.Instance.Start();
             ClipboardService.Instance.Start();
+            TimeTheme.Start();
             SystemTray.Start();
 
             _tracker = new WindowTracker();

@@ -108,6 +108,7 @@ namespace OpenTaskbar.Dock
             _tracker.ForegroundChanged += () => { UpdateDots(); UpdateAutoHide(); };
             AppSettings.Changed += OnSettingsChanged;
             Appearance.Changed += () => { if (!Active) return; ApplyMaterial(); Recolor(); };
+            TimeTheme.Changed += () => { if (Active) ApplyMaterial(); };
             FrameClock.Tick += OnFrame;
         }
 

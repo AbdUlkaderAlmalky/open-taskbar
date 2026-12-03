@@ -85,6 +85,7 @@ namespace OpenTaskbar.MenuBar
             _tracker.Changed += UpdateApp;
             AppSettings.Changed += OnSettingsChanged;
             Appearance.Changed += () => { if (Active) { Build(); ApplyMaterial(); } };
+            TimeTheme.Changed += () => { if (Active) ApplyMaterial(); };
             SystemMonitor.Instance.Updated += UpdateStatus;
             ClaudeUsageService.Instance.Updated += UpdateStatus;
             VolumeService.Instance.VolumeChanged += UpdateStatus;
