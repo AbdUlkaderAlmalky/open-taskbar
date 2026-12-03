@@ -60,6 +60,7 @@ GPU-composited windows and a frame-synced spring engine. Animations run at your 
 - **Stacks**: Downloads (or any folder you drop in) opens as a grid of files you can drag anywhere
 - Drag to pin, drag sideways to reorder, drag up to remove
 - Auto-hide: never / always / smart, or a full-width bar style
+- **Live icons**: an analog clock that ticks, a calendar showing today's date, **unread badges** (from the app's taskbar badge or a count in its title) and **progress bars** for downloads and copies
 
 </details>
 
@@ -72,6 +73,7 @@ GPU-composited windows and a frame-synced spring engine. Animations run at your 
 - **System tray icons** live here too, so no background app is ever out of reach
 - Reserves screen space, so maximized windows sit neatly underneath it
 - The island becomes a **notch** fused to the top edge and responds to the cursor instantly
+- **Control Center** under the status icons: Wi‑Fi and Bluetooth toggles, Windows dark mode, focus, display brightness and volume sliders, now playing, screenshot, lock and settings
 
 </details>
 
@@ -89,8 +91,9 @@ GPU-composited windows and a frame-synced spring engine. Animations run at your 
 | 🔊 **Volume / brightness HUD** | Shown right inside the island; scroll over it to change volume |
 | 🟢🟠 **Privacy dots** | Green while the camera is in use, orange for the microphone |
 | 📂 **File shelf** | Drop files on the island to park them, then drag them out later |
+| 📋 **Clipboard history** | What you copied (text, images, files); click one to paste it into the app in front |
 
-Click the island to open a **four-page panel**: Overview · Apps (top CPU/RAM) · Claude · Shelf.
+Click the island to open a **five-page panel**: Overview · Apps (top CPU/RAM) · Claude · Shelf · Clipboard. The mouse wheel flips between pages.
 
 </details>
 
@@ -116,6 +119,8 @@ Click the island to open a **four-page panel**: Overview · Apps (top CPU/RAM) �
 - 🖥️ **Multi-monitor**: a dock, menu bar and island on every display, following hot-plugging
 - 🎬 **Fullscreen aware**: everything slides away for games, videos and fullscreen browsers
 - 🌗 **Light & dark** themes with any accent color
+- 🌅 **Time-of-day glass**: rose at dawn, amber in the golden hour, violet at dusk and a deeper indigo at night, following today's sunrise and sunset
+- ✨ **Interactive glass**: a soft light follows the cursor and catches the rim; a ring of light ripples out when an app opens
 - 🌍 **Arabic & English** UI with full right-to-left support, using the Cairo typeface
 - 🔁 **Start with Windows**, and a crash-safe restore of the original taskbar
 - 🔔 **Update notifications**: new GitHub releases show up as a banner in the island, with a one-click download
@@ -152,8 +157,9 @@ Click the island to open a **four-page panel**: Overview · Apps (top CPU/RAM) �
 |---|---|
 | <kbd>Alt</kbd> + <kbd>Space</kbd> | Spotlight search |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>↑</kbd> | Mission Control |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> | Clipboard history |
 | Click island | Expand panel |
-| Scroll over island | Volume |
+| Scroll over island | Volume (flips pages when expanded) |
 | Right-click dock / island | Menu and settings |
 
 Command line: `OpenTaskbar.exe --settings` · `--quit` · `--selftest`
