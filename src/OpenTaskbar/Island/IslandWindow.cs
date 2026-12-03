@@ -42,6 +42,7 @@ namespace OpenTaskbar.Island
         private IslandMode _mode = IslandMode.Compact;
         private bool _hovering, _fullscreenHidden, _userHidden;
         private DateTime _lastWheelPage;
+        private Point _shapeOrigin;   // top-left of the glass shape (DIPs, window space)
         private double _dpi = 1;
         private IntPtr _hwnd;
         private readonly DispatcherTimer _collapseTimer, _toastTimer, _hoverTimer, _secondTimer, _dwellTimer;
@@ -110,7 +111,13 @@ namespace OpenTaskbar.Island
             }
 
             _pill.MouseEnter += (s, e) => { _hovering = true; _collapseTimer.Stop(); if (S.ExpandOnHover && _mode != IslandMode.Expanded) _hoverTimer.Start(); Dirty(); UpdateTargets(); };
-            _pill.MouseLeave += (s, e) => { _hovering = false; _hoverTimer.Stop(); if (_mode == IslandMode.Expanded && S.AutoCollapse) _collapseTimer.Start(); UpdateTargets(); };
+            _pill.MouseMove += (s, e) =>
+            {
+                if (!AppSettings.Current.InteractiveGlass || _shape == null) return;
+                var p = e.GetPosition(this);
+                _shape.SetLight(new System.Numerics.Vector2((float)((p.X - _shapeOrigin.X) * _dpi), (float)((p.Y - _shapeOrigin.Y) * _dpi)), S.Style == IslandStyle.Black ? 0.55f : 1f);
+            };
+            _pill.MouseLeave += (s, e) => { _shape?.SetLight(null); _hovering = false; _hoverTimer.Stop(); if (_mode == IslandMode.Expanded && S.AutoCollapse) _collapseTimer.Start(); UpdateTargets(); };
             _pill.MouseLeftButtonUp += (s, e) => { if (e.Handled) return; if (_mode == IslandMode.Toast && _toastAction != null) { var a = _toastAction; _toastAction = null; SetMode(ResolveIdleMode()); a(); return; } ToggleExpanded(); };
             _pill.MouseRightButtonUp += (s, e) => { e.Handled = true; ShowMenu(); };
             // the wheel flips the expanded island's pages from anywhere on it (Preview: the lists inside
@@ -387,6 +394,7 @@ namespace OpenTaskbar.Island
             }
 
             _shape.SetRect((float)(x * _dpi), (float)((y - ext) * _dpi), (float)(w * _dpi), (float)((h + ext) * _dpi), (float)(r * _dpi));
+            _shapeOrigin = new Point(x, y - ext);
             UpdateEars(x, y, w, r);
             _shape.Opacity = (float)Math.Clamp(1 + _y.Value / 40, 0, 1);
             anim |= FeatureFrame(dt, x, y, w, h);
@@ -561,6 +569,9 @@ namespace OpenTaskbar.Island
             _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
             _toastTimer.Stop(); _toastTimer.Start();
             SetMode(IslandMode.Toast);
+            // a banner arrives with a soft ring of light through the glass
+            if (AppSettings.Current.InteractiveGlass && middle == null && _shape != null)
+                _shape.Ripple(new System.Numerics.Vector2((float)(_pillRect.Width / 2 * _dpi), (float)(_pillRect.Height / 2 * _dpi)));
         }
 
         private double MeasureToastWidth()

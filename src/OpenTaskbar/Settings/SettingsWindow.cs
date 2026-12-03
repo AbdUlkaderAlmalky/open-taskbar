@@ -192,6 +192,7 @@ namespace OpenTaskbar.Settings
                 Slider(L.T("animSpeed"), 0.5, 2, () => A.AnimationSpeed, v => A.AnimationSpeed = v, v => $"{v:0.0}×"),
                 Toggle(L.T("adaptiveTint"), () => A.AdaptiveTint, v => A.AdaptiveTint = v),
                 Toggle(TimeTintLabel(), () => A.TimeTint, v => A.TimeTint = v),
+                Toggle(L.T("interactiveGlass"), () => A.InteractiveGlass, v => A.InteractiveGlass = v),
                 Swatches(L.T("accent"), new[] { "#0A84FF", "#5E5CE6", "#BF5AF2", "#FF375F", "#FF9F0A", "#30D158", "#64D2FF", "#D97757" }, () => A.Accent, v => A.Accent = v)));
             var reset = new Button { Content = L.T("reset"), Style = (Style)FindResource("PillButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
             reset.Click += (s, e) => { AppSettings.Reset(); Navigate("general"); };

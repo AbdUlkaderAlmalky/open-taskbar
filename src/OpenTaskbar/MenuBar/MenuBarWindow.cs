@@ -71,6 +71,13 @@ namespace OpenTaskbar.MenuBar
             _root.Children.Add(_lead);
             _root.Children.Add(_trail);
             Content = _root;
+            _root.MouseMove += (s, e) =>
+            {
+                if (!AppSettings.Current.InteractiveGlass || _bar == null) return;
+                var p = e.GetPosition(this);
+                _bar.SetLight(new System.Numerics.Vector2((float)(p.X * _dpi), (float)(p.Y * _dpi)), 0.7f);
+            };
+            _root.MouseLeave += (s, e) => _bar?.SetLight(null);
             Build();
 
             SourceInitialized += (s, e) =>

@@ -209,6 +209,7 @@ namespace OpenTaskbar.Core
             ["clipboard"] = ("الحافظة", "Clipboard"),
             ["clockStyle"] = ("شكل الساعة", "Clock style"),
             ["timeTint"] = ("لون الزجاج يتبع وقت اليوم", "Glass follows the time of day"),
+            ["interactiveGlass"] = ("زجاج تفاعلي (لمعة تتبع الماوس وتموّج عند فتح برنامج)", "Interactive glass (light follows the cursor, ripple on launch)"),
             ["tt.night"] = ("ليل", "Night"),
             ["tt.dawn"] = ("فجر", "Dawn"),
             ["tt.day"] = ("نهار", "Day"),

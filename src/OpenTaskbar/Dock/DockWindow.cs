@@ -92,7 +92,7 @@ namespace OpenTaskbar.Dock
             Content = _stage;
 
             _stage.MouseMove += (s, e) => OnMouse(e.GetPosition(_stage));
-            _stage.MouseLeave += (s, e) => { _mouseInside = false; _lastInside = DateTime.Now; Dirty(); };
+            _stage.MouseLeave += (s, e) => { _mouseInside = false; _lastInside = DateTime.Now; _bg?.SetLight(null); Dirty(); };
             _stage.MouseRightButtonUp += (s, e) => { if (!e.Handled) ShowDockMenu(); };
             Drop += OnDrop;
             DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
@@ -488,6 +488,9 @@ namespace OpenTaskbar.Dock
         {
             _mouseX = p.X; _mouseY = p.Y;
             _mouseInside = true;
+            if (AppSettings.Current.InteractiveGlass && _bgRect.Contains(p))
+                _bg?.SetLight(new System.Numerics.Vector2((float)((p.X - _bgRect.X) * _dpi), (float)((p.Y - _bgRect.Y) * _dpi)));
+            else _bg?.SetLight(null);
             _lastInside = DateTime.Now;
             Dirty();
         }
@@ -621,6 +624,9 @@ namespace OpenTaskbar.Dock
             if (string.IsNullOrEmpty(it.LaunchPath)) return;
             WindowTracker.Launch(it.LaunchPath, it.Args);
             if (S.BounceOnLaunch && !it.Running) it.StartBounce(4, 0.55);
+            // a ring of light spreads through the glass from the icon
+            if (AppSettings.Current.InteractiveGlass && _bg != null)
+                _bg.Ripple(new System.Numerics.Vector2((float)((it.X + it.Width / 2 - _bgRect.X) * _dpi), (float)(_bgRect.Height / 2 * _dpi)));
         }
 
         private void OnFlash(IntPtr hwnd)

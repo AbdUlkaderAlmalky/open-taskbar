@@ -211,7 +211,119 @@ namespace OpenTaskbar.Glass
             _borderShape.StrokeBrush = _borderBrush;
             _borderShape.StrokeThickness = 1f;
             _borderVisual.Shapes.Add(_borderShape);
+
+            // --- interactive light: a soft glow inside the glass and a brighter catch-light on the
+            // rim, both centred on the cursor (hidden until SetLight is called)
+            _light = c.CreateSpriteVisual();
+            _light.RelativeSizeAdjustment = Vector2.One;
+            _lightBrush = c.CreateRadialGradientBrush();
+            _lightBrush.ColorStops.Add(c.CreateColorGradientStop(0f, Color.FromArgb(62, 255, 255, 255)));
+            _lightBrush.ColorStops.Add(c.CreateColorGradientStop(0.5f, Color.FromArgb(20, 255, 255, 255)));
+            _lightBrush.ColorStops.Add(c.CreateColorGradientStop(1f, Color.FromArgb(0, 255, 255, 255)));
+            _light.Brush = _lightBrush;
+            _light.Opacity = 0;
+            _body.Children.InsertAtTop(_light);
+
+            _rimBrush = c.CreateRadialGradientBrush();
+            _rimBrush.ColorStops.Add(c.CreateColorGradientStop(0f, Color.FromArgb(235, 255, 255, 255)));
+            _rimBrush.ColorStops.Add(c.CreateColorGradientStop(1f, Color.FromArgb(0, 255, 255, 255)));
+            _rimShape = c.CreateSpriteShape(_borderGeo);
+            _rimShape.StrokeBrush = _rimBrush;
+            _rimShape.StrokeThickness = 1.4f;
+            _rimVisual = c.CreateShapeVisual();
+            _rimVisual.RelativeSizeAdjustment = Vector2.One;
+            _rimVisual.Shapes.Add(_rimShape);
+            _rimVisual.Opacity = 0;
+
+            // brush properties changed directly while on screen stop rendering; driving them through
+            // expressions bound to a property set updates them live on the compositor
+            _lightProps = c.CreatePropertySet();
+            _lightProps.InsertVector2("C", new Vector2(0.5f, 0.5f));
+            _lightProps.InsertVector2("R", new Vector2(0.3f, 0.3f));
+            _lightProps.InsertVector2("RR", new Vector2(0.3f, 0.3f));
+            Bind(_lightBrush, "EllipseCenter", "p.C");
+            Bind(_lightBrush, "EllipseRadius", "p.R");
+            Bind(_rimBrush, "EllipseCenter", "p.C");
+            Bind(_rimBrush, "EllipseRadius", "p.RR");
+
             Root.Children.InsertAtTop(_borderVisual);
+            Root.Children.InsertAtTop(_rimVisual);
+        }
+
+        private readonly SpriteVisual _light;
+        private readonly ShapeVisual _rimVisual;
+        private readonly CompositionSpriteShape _rimShape;
+        private readonly CompositionRadialGradientBrush _lightBrush, _rimBrush;
+        private bool _lightOn;
+        private readonly CompositionPropertySet _lightProps;
+
+        private void Bind(CompositionObject target, string property, string expression)
+        {
+            var e = _c.CreateExpressionAnimation(expression);
+            e.SetReferenceParameter("p", _lightProps);
+            target.StartAnimation(property, e);
+        }
+
+        /// <summary>
+        /// Moves the interactive light to a point inside the shape (pixels, relative to its top-left),
+        /// or fades it out (null). Cheap: only brush properties change, the compositor does the rest.
+        /// </summary>
+        public void SetLight(Vector2? p, float strength = 1f)
+        {
+            if (p is not Vector2 at)
+            {
+                if (_lightOn) { _lightOn = false; Fade(_light, 0, 380); Fade(_rimVisual, 0, 380); }
+                return;
+            }
+            float h = Math.Max(8, Root.Size.Y), w = Math.Max(8, Root.Size.X);
+            // relative mapping (fractions of the shape): absolute-mapped radial brushes don't render here
+            var size = new Vector2(w, h);
+            float rr = Math.Clamp(h * 1.6f, 60, 220);
+            _lightProps.InsertVector2("C", at / size);
+            _lightProps.InsertVector2("R", new Vector2(h * 1.35f, h * 1.35f) / size);
+            _lightProps.InsertVector2("RR", new Vector2(rr, rr) / size);
+            if (!_lightOn) { _lightOn = true; Fade(_light, strength, 220); Fade(_rimVisual, strength, 220); }
+        }
+
+        private void Fade(Visual v, float to, int ms)
+        {
+            var a = _c.CreateScalarKeyFrameAnimation();
+            a.InsertKeyFrame(1f, to);
+            a.Duration = TimeSpan.FromMilliseconds(ms);
+            v.StartAnimation("Opacity", a);
+        }
+
+        /// <summary>A ring of light that spreads through the glass from a point (pixels in the shape), e.g. when an app opens.</summary>
+        public void Ripple(Vector2 at, Windows.UI.Color? color = null)
+        {
+            var col = color ?? Color.FromArgb(255, 255, 255, 255);
+            var v = _c.CreateSpriteVisual();
+            v.RelativeSizeAdjustment = Vector2.One;
+            var b = _c.CreateRadialGradientBrush();
+            var sz = new Vector2(Math.Max(1, Root.Size.X), Math.Max(1, Root.Size.Y));
+            b.EllipseCenter = at / sz;
+            b.EllipseRadius = new Vector2(1, 1) / sz;
+            b.ColorStops.Add(_c.CreateColorGradientStop(0f, Color.FromArgb(0, col.R, col.G, col.B)));
+            b.ColorStops.Add(_c.CreateColorGradientStop(0.62f, Color.FromArgb(18, col.R, col.G, col.B)));
+            b.ColorStops.Add(_c.CreateColorGradientStop(0.86f, Color.FromArgb(90, col.R, col.G, col.B)));
+            b.ColorStops.Add(_c.CreateColorGradientStop(1f, Color.FromArgb(0, col.R, col.G, col.B)));
+            v.Brush = b;
+            _body.Children.InsertAtTop(v);
+
+            float reach = Math.Max(Root.Size.X, Root.Size.Y) * 0.45f + 40;
+            var batch = _c.CreateScopedBatch(CompositionBatchTypes.Animation);
+            var grow = _c.CreateVector2KeyFrameAnimation();
+            grow.InsertKeyFrame(1f, new Vector2(reach, reach) / sz, _c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.7f), new Vector2(0.3f, 1f)));
+            grow.Duration = TimeSpan.FromMilliseconds(900);
+            b.StartAnimation("EllipseRadius", grow);
+            var fade = _c.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0f, 1f);
+            fade.InsertKeyFrame(0.35f, 1f);
+            fade.InsertKeyFrame(1f, 0f);
+            fade.Duration = TimeSpan.FromMilliseconds(900);
+            v.StartAnimation("Opacity", fade);
+            batch.End();
+            batch.Completed += (s, e) => { try { _body.Children.Remove(v); v.Dispose(); b.Dispose(); } catch { } };
         }
 
         private Vector4 _lastRect = new(float.NaN);
