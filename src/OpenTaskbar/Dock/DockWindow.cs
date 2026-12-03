@@ -103,6 +103,8 @@ namespace OpenTaskbar.Dock
             SourceInitialized += OnSourceInitialized;
             _tracker.Changed += SyncItems;
             _tracker.Flash += OnFlash;
+            Badges.Start();
+            Badges.Changed += () => { if (Active) UpdateBadges(); };
             _tracker.ForegroundChanged += () => { UpdateDots(); UpdateAutoHide(); };
             AppSettings.Changed += OnSettingsChanged;
             Appearance.Changed += () => { if (!Active) return; ApplyMaterial(); Recolor(); };
@@ -314,7 +316,7 @@ namespace OpenTaskbar.Dock
                 desired.Add(Get("::sep2", () => new DockItem { Kind = DockItemKind.Separator }));
                 desired.AddRange(stacks);
                 if (S.ShowSettingsButton) desired.Add(Get("::settings", () => new DockItem { Kind = DockItemKind.Settings, Name = L.T("settings") }));
-                if (S.ShowClock) desired.Add(Get("::clock", () => new DockItem { Kind = DockItemKind.Clock, Name = DateTime.Now.ToLongDateString() }));
+                if (S.ShowClock) desired.Add(Get("::clock:" + S.ClockStyle, () => new DockItem { Kind = DockItemKind.Clock, Name = DateTime.Now.ToLongDateString() }));
             }
 
             // assign windows + launch bounce landing
@@ -323,6 +325,7 @@ namespace OpenTaskbar.Dock
                 bool wasRunning = it.Running;
                 it.Windows = windowsByKey.TryGetValue(it.Key, out var ws) ? ws : new List<AppWindow>();
                 if (!wasRunning && it.Running) it.LandBounce();
+                UpdateBadge(it);
             }
 
             // removed items animate out
@@ -375,18 +378,32 @@ namespace OpenTaskbar.Dock
                 case DockItemKind.Separator:
                     content = new Rectangle { Fill = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), Width = 1, RadiusX = 0.5, RadiusY = 0.5 };
                     break;
+                case DockItemKind.Clock when S.ClockStyle != DockClockStyle.Digital:
+                    content = new LiveIcon(S.ClockStyle == DockClockStyle.Calendar ? LiveIconKind.Calendar : LiveIconKind.Clock);
+                    break;
                 case DockItemKind.Clock:
                     it.ClockTime = new TextBlock { Foreground = Brushes.White, FontFamily = Theme.DisplayFont, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
                     it.ClockDate = new TextBlock { Foreground = new SolidColorBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF)), FontFamily = Theme.UiFont, HorizontalAlignment = HorizontalAlignment.Center };
                     content = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { it.ClockTime, it.ClockDate } };
                     break;
                 default:
+                    if (it.Kind == DockItemKind.App && LiveIcon.For(it) is var live && live != LiveIconKind.None)
+                    {
+                        content = new LiveIcon(live);   // calendar shows today's date, clock ticks
+                        break;
+                    }
                     it.Image = new Image { Source = it.Icon ?? Theme.GenericAppIcon(), Stretch = Stretch.Uniform };
                     RenderOptions.SetBitmapScalingMode(it.Image, BitmapScalingMode.HighQuality);
                     content = it.Image;
                     break;
             }
             var host = new Grid { Background = Brushes.Transparent, Children = { content }, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
+            if (it.Kind == DockItemKind.App)
+            {
+                it.Overlay = new IconOverlay();
+                host.Children.Add(it.Overlay);
+                UpdateBadge(it);
+            }
             it.View = host;
             if (it.Kind != DockItemKind.Separator)
             {
@@ -427,6 +444,19 @@ namespace OpenTaskbar.Dock
             }
         }
 
+        private void UpdateBadge(DockItem it)
+        {
+            if (it.Overlay == null) return;
+            if (!S.ShowBadges || !it.Running) { it.Overlay.Set((null, null), (-1, 0)); return; }
+            it.Overlay.Set(Badges.BadgeFor(it.Windows), Badges.ProgressFor(it.Windows));
+        }
+
+        private void UpdateBadges()
+        {
+            foreach (var it in _items) UpdateBadge(it);
+            Dirty();
+        }
+
         private void UpdateDots()
         {
             if (!Active) return;
@@ -443,12 +473,13 @@ namespace OpenTaskbar.Dock
         private void UpdateClock()
         {
             var c = _items.FirstOrDefault(i => i.Kind == DockItemKind.Clock);
-            if (c?.ClockTime == null) return;
+            if (c == null) return;
             var now = DateTime.Now;
             var culture = L.Arabic ? new System.Globalization.CultureInfo("ar-SA") { DateTimeFormat = { Calendar = new System.Globalization.GregorianCalendar() } } : System.Globalization.CultureInfo.CurrentCulture;
+            c.Name = now.ToString("dddd، d MMMM yyyy", culture);
+            if (c.ClockTime == null) { c.Name = now.ToString("h:mm  ·  ", culture) + c.Name; return; }   // live icon: the label carries the time
             c.ClockTime.Text = now.ToString("h:mm", culture);
             c.ClockDate.Text = now.ToString("ddd d MMM", culture);
-            c.Name = now.ToString("dddd، d MMMM yyyy", culture);
         }
 
         // ------------------------------------------------------------------ input
@@ -997,7 +1028,7 @@ namespace OpenTaskbar.Dock
                 bx += w; first = false;
 
                 double target = 1;
-                if (it.Kind is DockItemKind.App or DockItemKind.Start or DockItemKind.Settings or DockItemKind.Stack)
+                if (it.Kind is DockItemKind.App or DockItemKind.Start or DockItemKind.Settings or DockItemKind.Stack || it.Kind == DockItemKind.Clock && it.ClockTime == null)
                 {
                     if (S.Magnification && _mouseX >= 0)
                     {
@@ -1022,7 +1053,7 @@ namespace OpenTaskbar.Dock
                 it.Width = (it.Kind switch
                 {
                     DockItemKind.Separator => G + 1,
-                    DockItemKind.Clock => S0 * 1.45,
+                    DockItemKind.Clock when it.ClockTime != null => S0 * 1.45,
                     _ => it.Size
                 }) * a;
                 if (!first) total += G * a;
@@ -1064,7 +1095,7 @@ namespace OpenTaskbar.Dock
                         if (v is Grid g && g.Children[0] is Rectangle r) r.Height = S0 * 0.62;
                         v.Opacity = a;
                         break;
-                    case DockItemKind.Clock:
+                    case DockItemKind.Clock when it.ClockTime != null:
                         v.Width = Math.Max(0, it.Width); v.Height = S0;
                         Canvas.SetLeft(v, x); Canvas.SetTop(v, baseline - S0);
                         if (it.ClockTime != null) { it.ClockTime.FontSize = S0 * 0.36; it.ClockDate.FontSize = S0 * 0.22; }
@@ -1120,7 +1151,7 @@ namespace OpenTaskbar.Dock
                 if (_tipText.Text != tipItem.Name) _tipText.Text = tipItem.Name ?? "";
                 _tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 var ds = _tip.DesiredSize;
-                double top = tipItem.Kind == DockItemKind.Clock ? bgTop : baseline - tipItem.Size;
+                double top = tipItem.Kind == DockItemKind.Clock && tipItem.ClockTime != null ? bgTop : baseline - tipItem.Size;
                 Canvas.SetLeft(_tip, Math.Clamp(tipItem.X + tipItem.Width / 2 - ds.Width / 2, 4, W - ds.Width - 4));
                 Canvas.SetTop(_tip, top - ds.Height - 10);
             }
@@ -1151,7 +1182,7 @@ namespace OpenTaskbar.Dock
         private static double BaseWidth(DockItem it, double s, double g) => it.Kind switch
         {
             DockItemKind.Separator => g + 1,
-            DockItemKind.Clock => s * 1.45,
+            DockItemKind.Clock when it.ClockTime != null => s * 1.45,
             _ => s
         };
     }

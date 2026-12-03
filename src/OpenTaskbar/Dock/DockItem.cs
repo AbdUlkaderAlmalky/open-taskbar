@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Windows;
@@ -42,6 +42,7 @@ namespace OpenTaskbar.Dock
         public Image Image;
         public Ellipse Dot;
         public TextBlock ClockTime, ClockDate;
+        public IconOverlay Overlay;
 
         public static string Normalize(string path) => string.IsNullOrEmpty(path) ? "" : path.Trim().ToLowerInvariant();
 

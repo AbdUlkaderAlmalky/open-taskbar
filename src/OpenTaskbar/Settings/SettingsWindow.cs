@@ -223,7 +223,9 @@ namespace OpenTaskbar.Settings
                 Toggle(L.T("indicators"), () => d.ShowIndicators, v => d.ShowIndicators = v),
                 Toggle(L.T("startBtn"), () => d.ShowStartButton, v => d.ShowStartButton = v),
                 Toggle(L.T("settingsBtn"), () => d.ShowSettingsButton, v => d.ShowSettingsButton = v),
-                Toggle(L.T("clock"), () => d.ShowClock, v => d.ShowClock = v)));
+                Toggle(L.T("clock"), () => d.ShowClock, v => d.ShowClock = v),
+                Segment(L.T("clockStyle"), Enum<DockClockStyle>("cs"), () => d.ClockStyle, v => d.ClockStyle = v),
+                Toggle(L.T("showBadges"), () => d.ShowBadges, v => d.ShowBadges = v)));
             p.Children.Add(GlassGroup(d.Glass));
             p.Children.Add(Note(L.T("dropHint")));
             p.Children.Add(Note(L.T("stacksHint")));

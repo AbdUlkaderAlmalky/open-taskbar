@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.ObjectModel;
 using ManagedShell;
 using ManagedShell.WindowsTray;
@@ -15,6 +15,8 @@ namespace OpenTaskbar.Services
         private static ShellManager _shell;
         public static bool Running => _shell != null && !(_shell.NotificationArea?.IsFailed ?? true);
         public static ObservableCollection<NotifyIcon> Icons => _shell?.NotificationArea?.TrayIcons;
+        public static ObservableCollection<ManagedShell.WindowsTasks.ApplicationWindow> TaskWindows =>
+            _shell?.Tasks?.GroupedWindows?.SourceCollection as ObservableCollection<ManagedShell.WindowsTasks.ApplicationWindow>;
 
         public static void Start()
         {
@@ -22,11 +24,13 @@ namespace OpenTaskbar.Services
             try
             {
                 var cfg = ShellManager.DefaultShellConfig;
-                cfg.EnableTasksService = false;
-                cfg.AutoStartTasksService = false;
+                // tasks service: receives the overlay badges / progress apps report to the taskbar
+                cfg.EnableTasksService = true;
+                cfg.AutoStartTasksService = true;
                 cfg.EnableTrayService = true;
                 cfg.AutoStartTrayService = true;
                 _shell = new ShellManager(cfg);
+                try { _shell.Tasks?.Initialize(false); } catch (Exception ex) { App.Log(ex); }   // fills the window list (badges)
             }
             catch (Exception ex)
             {

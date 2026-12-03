@@ -11,6 +11,7 @@ namespace OpenTaskbar.Core
     public enum IslandStyle { Black, Glass }
     public enum MotionStyle { Smooth, Bouncy, Snappy }
     public enum Indicator { None, Time, Claude, Cpu, Ram, Battery, Network, Date }
+    public enum DockClockStyle { Analog, Calendar, Digital }
 
     public sealed class GlassSettings
     {
@@ -42,6 +43,9 @@ namespace OpenTaskbar.Core
         public bool ShowStartButton { get; set; } = true;
         public bool ShowSettingsButton { get; set; } = true;
         public bool ShowClock { get; set; } = true;
+        public DockClockStyle ClockStyle { get; set; } = DockClockStyle.Analog;
+        /// <summary>Unread badges and progress bars on app icons.</summary>
+        public bool ShowBadges { get; set; } = true;
         public bool ImportedPins { get; set; }
         public bool AddedDownloadsStack { get; set; }
         public bool WindowPreviews { get; set; } = true;
