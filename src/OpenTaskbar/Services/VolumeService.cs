@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Interop;
 using System.Windows.Threading;
 
@@ -17,6 +18,8 @@ namespace OpenTaskbar.Services
         public int Brightness { get; private set; } = -1;
         public event Action VolumeChanged;
         public event Action BrightnessChanged;
+        /// <summary>A fresh reading of the real brightness arrived (quietly: no HUD).</summary>
+        public event Action BrightnessUpdated;
 
         // ---------------------------------------------------------------- Core Audio interop
         [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] private class MMDeviceEnumerator { }
@@ -64,6 +67,7 @@ namespace OpenTaskbar.Services
 
         public void Start()
         {
+            _ui = Dispatcher.CurrentDispatcher;
             var t = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (s, e) => PollVolume(), Dispatcher.CurrentDispatcher);
             t.Start();
             try
@@ -133,6 +137,114 @@ namespace OpenTaskbar.Services
             try { var ctx = Guid.Empty; ep.GetMute(out bool m); ep.SetMute(!m, ref ctx); PollVolume(); } catch { }
         }
 
+        /// <summary>
+        /// While a slider in the Control Center is being dragged the island shouldn't also pop up its HUD.
+        /// </summary>
+        public DateTime QuietUntil { get; set; }
+        public bool Quiet => DateTime.Now < QuietUntil;
+
+        /// <summary>Sets the master volume (0..1); unmutes when raised above zero.</summary>
+        public void SetVolume(float level)
+        {
+            var ep = Endpoint();
+            if (ep == null) return;
+            try
+            {
+                var ctx = Guid.Empty;
+                level = Math.Clamp(level, 0, 1);
+                ep.SetMasterVolumeLevelScalar(level, ref ctx);
+                if (level > 0) ep.SetMute(false, ref ctx);
+                PollVolume();
+            }
+            catch { }
+        }
+
+        // ---------------------------------------------------------------- brightness (WMI)
+        // The power plan's "display brightness" value doesn't always match the panel (adaptive brightness,
+        // OEM drivers), so the real level is read and set through WMI, off the UI thread.
+        private readonly object _bLock = new();
+        private int _pendingBrightness = -1;
+        private bool _applying;
+        private Dispatcher _ui;
+
+        /// <summary>True when the display reports a brightness level that can be changed.</summary>
+        public bool HasBrightness => Brightness >= 0;
+
+        /// <summary>Sets the built-in display's brightness (0..100); rapid calls (a dragged slider) are coalesced.</summary>
+        public void SetBrightness(int percent)
+        {
+            percent = Math.Clamp(percent, 0, 100);
+            Brightness = percent;
+            lock (_bLock)
+            {
+                _pendingBrightness = percent;
+                if (_applying) return;
+                _applying = true;
+            }
+            Task.Run(() =>
+            {
+                while (true)
+                {
+                    int v;
+                    lock (_bLock)
+                    {
+                        if (_pendingBrightness < 0) { _applying = false; return; }
+                        v = _pendingBrightness;
+                        _pendingBrightness = -1;
+                    }
+                    WmiSetBrightness(v);
+                }
+            });
+        }
+
+        /// <summary>Re-reads the panel's real brightness (raises <see cref="BrightnessChanged"/> if it moved).</summary>
+        public void RefreshBrightness(bool announce = false)
+        {
+            Task.Run(() =>
+            {
+                int v = WmiGetBrightness();
+                if (v < 0) return;
+                _ui?.BeginInvoke(new Action(() =>
+                {
+                    bool changed = v != Brightness;
+                    Brightness = v;
+                    if (changed && announce) BrightnessChanged?.Invoke();
+                    BrightnessUpdated?.Invoke();
+                }));
+            });
+        }
+
+        private static dynamic WmiService() =>
+            ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator"))).ConnectServer(".", @"root\wmi");
+
+        private static int WmiGetBrightness()
+        {
+            try
+            {
+                var set = WmiService().ExecQuery("SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active=TRUE");
+                if ((int)set.Count == 0) return -1;
+                return Convert.ToInt32(set.ItemIndex(0).Properties_.Item("CurrentBrightness").Value);
+            }
+            catch { return -1; }
+        }
+
+        private static void WmiSetBrightness(int v)
+        {
+            try
+            {
+                var set = WmiService().ExecQuery("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE");
+                int n = set.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    var o = set.ItemIndex(i);
+                    var args = o.Methods_.Item("WmiSetBrightness").InParameters.SpawnInstance_();
+                    args.Properties_.Item("Timeout").Value = 1;
+                    args.Properties_.Item("Brightness").Value = (byte)v;
+                    o.ExecMethod_("WmiSetBrightness", args);
+                }
+            }
+            catch { }
+        }
         [StructLayout(LayoutKind.Sequential)] private struct POWERBROADCAST_SETTING { public Guid PowerSetting; public int DataLength; public int Data; }
 
         private IntPtr PowerHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -142,9 +254,8 @@ namespace OpenTaskbar.Services
                 var s = Marshal.PtrToStructure<POWERBROADCAST_SETTING>(lParam);
                 if (s.PowerSetting == VideoBrightness && s.DataLength >= 4)
                 {
-                    bool changed = s.Data != Brightness;
-                    Brightness = s.Data;
-                    if (_brightnessPrimed && changed) BrightnessChanged?.Invoke();
+                    if (Brightness < 0) Brightness = s.Data;          // until WMI answers
+                    RefreshBrightness(announce: _brightnessPrimed);    // the HUD shows the panel's real level
                     _brightnessPrimed = true;
                 }
             }

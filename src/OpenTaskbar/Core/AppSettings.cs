@@ -135,6 +135,8 @@ namespace OpenTaskbar.Core
         public ThemeMode Theme { get; set; } = ThemeMode.Auto;
         public bool SpotlightEnabled { get; set; } = true;
         public bool MissionControlEnabled { get; set; } = true;
+        /// <summary>Menu-bar status icons open OpenTaskbar's Control Center (otherwise Windows quick settings).</summary>
+        public bool ControlCenterEnabled { get; set; } = true;
         /// <summary>Files parked on the island's shelf.</summary>
         public List<string> Shelf { get; set; } = new();
         public DockSettings Dock { get; set; } = new();

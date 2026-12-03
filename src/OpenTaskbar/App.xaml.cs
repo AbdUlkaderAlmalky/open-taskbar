@@ -254,6 +254,14 @@ namespace OpenTaskbar
 
         private static Spotlight.SpotlightWindow _spotlight;
         private static readonly Dictionary<string, MissionControl.MissionControlWindow> _mission = new();
+        private static ControlCenter.ControlCenterWindow _controlCenter;
+
+        /// <summary>Opens (or closes) the Control Center under a menu-bar item (screen rectangle, physical px).</summary>
+        public static void ToggleControlCenter(Rect anchorPx)
+        {
+            _controlCenter ??= new ControlCenter.ControlCenterWindow();
+            _controlCenter.Toggle(anchorPx);
+        }
 
         public static void OpenSpotlight()
         {

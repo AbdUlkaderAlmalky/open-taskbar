@@ -63,8 +63,17 @@ namespace OpenTaskbar.Glass
         }
 
         /// <summary>Opens the panel (content size in DIPs) above a screen point (physical px).</summary>
-        public void ShowAbove(double anchorX, double anchorTop, double width, double height)
+        public void ShowAbove(double anchorX, double anchorTop, double width, double height) => Open(anchorX, anchorTop, width, height, below: false);
+
+        /// <summary>Opens the panel (content size in DIPs) below a screen point (physical px), e.g. under the menu bar.</summary>
+        public void ShowBelow(double anchorX, double anchorBottom, double width, double height) => Open(anchorX, anchorBottom, width, height, below: true);
+
+        /// <summary>Glass look of the panel; defaults to the dock's.</summary>
+        private protected virtual GlassMaterial Material() => GlassSurface.MaterialFrom(AppSettings.Current.Dock.Glass, 30, followTheme: false);
+
+        private void Open(double anchorX, double anchorY, double width, double height, bool below)
         {
+            double anchorTop = anchorY;
             var mon = Native.GetMonitor(Native.MonitorFromPoint(new Native.POINT { X = (int)anchorX, Y = (int)anchorTop }, 2));
             if (_glass == null)
             {
@@ -77,21 +86,21 @@ namespace OpenTaskbar.Glass
                 Width = width; Height = height;
                 Show();
             }
-            Dpi = Native.ScaleAt((int)anchorX, (int)anchorTop - 2);
+            Dpi = Native.ScaleAt((int)anchorX, below ? (int)anchorY + 2 : (int)anchorTop - 2);
             _wPx = (int)Math.Ceiling(width * Dpi); _hPx = (int)Math.Ceiling(height * Dpi);
             // keep it on screen (if it is wider than the work area, align to the left edge — Math.Clamp would throw)
             double minX = mon.rcWork.Left + 8 * Dpi, maxX = mon.rcWork.Right - _wPx - 8 * Dpi;
             _x = (int)(maxX < minX ? minX : Math.Clamp(anchorX - _wPx / 2.0, minX, maxX));
-            _y = (int)(anchorTop - _hPx - 10 * Dpi);
+            _y = below ? (int)(anchorY + 8 * Dpi) : (int)(anchorTop - _hPx - 10 * Dpi);
             Width = _wPx / Dpi; Height = _hPx / Dpi;
             Native.SetWindowPos(Hwnd, Native.HWND_TOPMOST, _x, _y, _wPx, _hPx, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
             int pad = (int)(GlassPad * Dpi);
             _glass.SetBounds(_x - pad, _y - pad, _wPx + pad * 2, _hPx + pad * 2, IntPtr.Zero);
-            _shape.SetMaterial(GlassSurface.MaterialFrom(AppSettings.Current.Dock.Glass, 30, followTheme: false));
+            _shape.SetMaterial(Material());
             _glass.Show();
             // anchor the scale at the point the panel grows from
             _scale.CenterX = Math.Clamp(anchorX - _x, 0, _wPx) / Dpi;
-            _scale.CenterY = height;
+            _scale.CenterY = below ? 0 : height;
             if (!_shown) _open.Snap(0);
             _shown = true;
             _open.Target = 1;

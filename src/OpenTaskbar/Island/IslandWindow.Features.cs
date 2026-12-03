@@ -403,7 +403,7 @@ namespace OpenTaskbar.Island
         // ------------------------------------------------------------------ HUDs
         private void OnVolume()
         {
-            if (!S.VolumeHud) return;
+            if (!S.VolumeHud || VolumeService.Instance.Quiet) return;
             var v = VolumeService.Instance;
             string glyph = v.Muted || v.Volume < 0.01 ? "" : v.Volume < 0.34 ? "" : v.Volume < 0.67 ? "" : "";
             ShowHud(glyph, v.Muted ? 0 : v.Volume, v.Muted ? "—" : $"{v.Volume * 100:0}");
@@ -411,7 +411,7 @@ namespace OpenTaskbar.Island
 
         private void OnBrightness()
         {
-            if (!S.BrightnessHud) return;
+            if (!S.BrightnessHud || VolumeService.Instance.Quiet) return;
             int b = VolumeService.Instance.Brightness;
             ShowHud("", b / 100.0, b.ToString());
         }

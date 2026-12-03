@@ -118,17 +118,17 @@ namespace OpenTaskbar.MenuBar
             _claudeText = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0), FlowDirection = FlowDirection.LeftToRight };
             _claudeItem = Item(new StackPanel { Orientation = Orientation.Horizontal, Children = { IslandWindow.ClaudeMarkWhite(13), _claudeText } }, () => Island?.ShowPage(2), L.T("claude"));
             _volGlyph = Glyph("");
-            _volItem = Item(_volGlyph, OpenQuickSettings, L.T("volumeHud"));
+            _volItem = ControlItem(_volGlyph, L.T("volumeHud"));
             _volItem.MouseWheel += (s, e) => { VolumeService.Instance.Nudge(e.Delta > 0 ? 0.04f : -0.04f); e.Handled = true; };
             _battGlyph = Glyph("");
             _battText = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0), FlowDirection = FlowDirection.LeftToRight };
-            _battItem = Item(new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight, Children = { _battText, new Border { Width = 4 }, _battGlyph } }, OpenQuickSettings, L.T("battery"));
+            _battItem = ControlItem(new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight, Children = { _battText, new Border { Width = 4 }, _battGlyph } }, L.T("battery"));
             _netGlyph = Glyph("");
-            _netItem = Item(_netGlyph, OpenQuickSettings, L.T("net"));
+            _netItem = ControlItem(_netGlyph, L.T("net"));
             _searchItem = Item(Glyph("\uE721"), () => { if (AppSettings.Current.SpotlightEnabled) App.OpenSpotlight(); else Native.SendKeys(0x5B, 0x53); }, AppSettings.Current.SpotlightEnabled ? "Spotlight (Alt+Space)" : (L.Arabic ? "بحث" : "Search"));
             var mission = Item(Glyph("\uE8A9"), () => App.OpenMissionControl(Screen), "Mission Control (Ctrl+Alt+↑)");
             if (!AppSettings.Current.MissionControlEnabled) mission.Visibility = Visibility.Collapsed;
-            var control = Item(Glyph(""), OpenQuickSettings, L.Arabic ? "الإعدادات السريعة" : "Quick settings");
+            var control = ControlItem(Glyph(""), L.T("controlCenter"));
             _clock = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
             var clockItem = Item(_clock, () => Native.SendKeys(0x5B, 0x4E), L.Arabic ? "الإشعارات والتقويم" : "Notifications & calendar");
 
@@ -238,7 +238,25 @@ namespace OpenTaskbar.MenuBar
             return b;
         }
 
-        private static void OpenQuickSettings() => Native.SendKeys(0x5B, 0x41); // Win+A
+        /// <summary>A status item that opens the Control Center under itself (or Windows quick settings when that is off).</summary>
+        private Border ControlItem(UIElement content, string tip)
+        {
+            Border b = null;
+            b = Item(content, () => OpenControlCenter(b), tip);
+            return b;
+        }
+
+        private static void OpenControlCenter(FrameworkElement item)
+        {
+            if (!AppSettings.Current.ControlCenterEnabled) { Native.SendKeys(0x5B, 0x41); return; }   // Win+A
+            try
+            {
+                var tl = item.PointToScreen(new Point(0, 0));
+                var br = item.PointToScreen(new Point(item.ActualWidth, item.ActualHeight));
+                App.ToggleControlCenter(new Rect(Math.Min(tl.X, br.X), tl.Y, Math.Abs(br.X - tl.X), br.Y - tl.Y));
+            }
+            catch { }
+        }
 
         // ------------------------------------------------------------------ data
         private void UpdateApp()
