@@ -157,6 +157,10 @@ namespace OpenTaskbar.Core
         public bool HandHotkey { get; set; } = true;
         /// <summary>How small a finger dip counts as a click (0.5 strict … 1.5 sensitive).</summary>
         public double HandSensitivity { get; set; } = 1.0;
+        /// <summary>Pinch (thumb + finger, default) or dip (bend the finger) to click.</summary>
+        public HandControl.HandClickMode HandClickMode { get; set; } = HandControl.HandClickMode.Pinch;
+        /// <summary>Right click (and scrolling) with the middle finger.</summary>
+        public bool HandRightClick { get; set; } = true;
         /// <summary>Files parked on the island's shelf.</summary>
         public List<string> Shelf { get; set; } = new();
         public DockSettings Dock { get; set; } = new();

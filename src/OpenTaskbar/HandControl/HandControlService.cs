@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows;
@@ -41,7 +41,7 @@ namespace OpenTaskbar.HandControl
             _mouse = new HandMouse();
             _clock = Stopwatch.StartNew();
             _indicator ??= new HandIndicator();
-            _mouse.Moved += (x, y, s) => ui.BeginInvoke(new Action(() => { if (On) _indicator.Show(x, y, s); }), DispatcherPriority.Render);
+            _mouse.Moved += (x, y, s, p) => ui.BeginInvoke(new Action(() => { if (On) _indicator.Show(x, y, s, p); }), DispatcherPriority.Render);
             _tracker = new HandTracker();
             string failure = null;
             _tracker.Failed += reason => failure = reason;
@@ -145,7 +145,7 @@ namespace OpenTaskbar.HandControl
             };
         }
 
-        public void Show(double x, double y, HandState state)
+        public void Show(double x, double y, HandState state, double progress)
         {
             if (state == HandState.None) { Hide(); return; }
             if (!IsVisible) Show();
@@ -156,12 +156,21 @@ namespace OpenTaskbar.HandControl
                 _ring.Stroke = state switch
                 {
                     HandState.Paused => new SolidColorBrush(Color.FromArgb(0xA0, 0x9A, 0x9A, 0xA0)),
-                    HandState.Dragging => new SolidColorBrush(accent),
+                    HandState.Dragging or HandState.Scrolling => new SolidColorBrush(accent),
                     _ => Brushes.White
                 };
-                double d = state switch { HandState.Pressing => 14, HandState.Dragging => 18, _ => 0 };
-                _dot.Width = _dot.Height = d;
+                _dot.Fill = state == HandState.Scrolling ? Brushes.White : new SolidColorBrush(accent);
             }
+            // the dot grows as the fingers close in on a click, so you see it coming
+            double d = state switch
+            {
+                HandState.Paused => 0,
+                HandState.Pressing => 16,
+                HandState.Dragging => 20,
+                HandState.Scrolling => 10,
+                _ => progress < 0.15 ? 0 : 4 + 10 * progress
+            };
+            if (Math.Abs(_dot.Width - d) > 0.5) _dot.Width = _dot.Height = d;
             int px = (int)Math.Round(x), py = (int)Math.Round(y);
             double dpi = Native.ScaleAt(px, py);
             int sz = (int)Math.Round(Size * dpi);

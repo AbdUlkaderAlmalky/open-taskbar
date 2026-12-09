@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -15,10 +15,12 @@ namespace OpenTaskbar.HandControl
     /// <summary>One tracked hand: the 21 MediaPipe landmarks in camera-frame pixels.</summary>
     internal sealed class HandFrame
     {
-        public readonly float[] X = new float[21], Y = new float[21];
+        public readonly float[] X = new float[21], Y = new float[21], Z = new float[21];   // Z: depth, same scale as X/Y
         public int Width, Height;
         public float Score;
         public double Distance(int a, int b) => Math.Sqrt((X[a] - X[b]) * (X[a] - X[b]) + (Y[a] - Y[b]) * (Y[a] - Y[b]));
+        /// <summary>3-D distance: doesn't shrink when the hand turns away from the camera.</summary>
+        public double Distance3(int a, int b) => Math.Sqrt((X[a] - X[b]) * (X[a] - X[b]) + (Y[a] - Y[b]) * (Y[a] - Y[b]) + (Z[a] - Z[b]) * (Z[a] - Z[b]));
     }
 
     /// <summary>
@@ -51,13 +53,13 @@ namespace OpenTaskbar.HandControl
 
         public async Task<bool> StartAsync()
         {
-            try
+            // preparing the models (GPU compile) and opening the camera both take a moment: do them together
+            var models = Task.Run(() =>
             {
                 var dir = ExtractModels();
                 _palm = Session(Path.Combine(dir, "palm_detection_mediapipe_2023feb.onnx"));
                 _land = Session(Path.Combine(dir, "handpose_estimation_mediapipe_2023feb.onnx"));
-            }
-            catch (Exception ex) { App.Log(ex); Failed?.Invoke("model"); return false; }
+            });
 
             try
             {
@@ -89,6 +91,8 @@ namespace OpenTaskbar.HandControl
                 if (fmt != null) { try { await source.SetFormatAsync(fmt); } catch { } }
                 _reader = await _capture.CreateFrameReaderAsync(source, MediaEncodingSubtypes.Bgra8);
                 _reader.AcquisitionMode = MediaFrameReaderAcquisitionMode.Realtime;
+                try { await models; }
+                catch (Exception ex) { App.Log(ex); Failed?.Invoke("model"); return false; }
                 _reader.FrameArrived += OnFrame;
                 if (await _reader.StartAsync() != MediaFrameReaderStartStatus.Success) { Failed?.Invoke("camera"); return false; }
                 return true;
@@ -111,8 +115,20 @@ namespace OpenTaskbar.HandControl
             StreamingCaptureMode = StreamingCaptureMode.Video
         };
 
-        private static LearningModelSession Session(string path) =>
-            new(LearningModel.LoadFromFilePath(path), new LearningModelDevice(LearningModelDeviceKind.Cpu));
+        /// <summary>Runs on the GPU (DirectML) when it can — lower latency, less CPU — otherwise on the CPU.</summary>
+        private static LearningModelSession Session(string path)
+        {
+            var model = LearningModel.LoadFromFilePath(path);
+            try
+            {
+                var s = new LearningModelSession(model, new LearningModelDevice(LearningModelDeviceKind.DirectXHighPerformance));
+                OnGpu = true;
+                return s;
+            }
+            catch { return new LearningModelSession(model, new LearningModelDevice(LearningModelDeviceKind.Cpu)); }
+        }
+
+        public static bool OnGpu { get; private set; }
 
         /// <summary>The models ship inside the exe; Windows ML loads them from files.</summary>
         private static string ExtractModels()
@@ -230,6 +246,7 @@ namespace OpenTaskbar.HandControl
                 float lx = (lm[i * 3] / LandSize - 0.5f) * s, ly = (lm[i * 3 + 1] / LandSize - 0.5f) * s;
                 hand.X[i] = _cx + lx * cos - ly * sin;
                 hand.Y[i] = _cy + lx * sin + ly * cos;
+                hand.Z[i] = lm[i * 3 + 2] / LandSize * s;
             }
             NextRegion(hand);
             return hand;

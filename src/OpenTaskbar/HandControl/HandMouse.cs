@@ -1,127 +1,193 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using OpenTaskbar.Core;
 
 namespace OpenTaskbar.HandControl
 {
+    public enum HandClickMode { Pinch, Dip }
+    public enum HandState { None, Pointing, Pressing, Dragging, Scrolling, Paused }
+
     /// <summary>
-    /// Turns hand landmarks into the mouse:
-    ///  • the index finger moves the pointer (smoothed with a One-Euro filter, mirrored like a selfie);
-    ///  • a quick dip of the index finger = left click (two dips in a row = double click);
-    ///  • holding the index finger down = press and drag (select, move files…), lifting it releases;
-    ///  • with the middle finger raised too, a dip of the middle finger = right click.
-    /// The hand only takes over the mouse after the index finger has pointed for a moment, so a hand
-    /// resting on the keyboard or mouse in view of the camera does nothing.
-    /// While the index finger is going down the pointer holds still, so the click lands where you aimed.
+    /// Turns hand landmarks into the mouse. Two triggers drive one state machine:
+    ///   primary   (thumb + index pinch, or an index dip)  → tap = click, two taps = double click,
+    ///             hold = press and drag
+    ///   secondary (thumb + middle pinch, or a dip of the raised middle finger) → tap = right click,
+    ///             hold + move up / down = scroll
+    /// Pinches are measured in 3-D relative to the hand's size, so they don't depend on how the hand is
+    /// turned. When a trigger starts, the pointer jumps back to where it was ~120 ms earlier and holds
+    /// still, so the hand's own movement while pinching never moves the click; after a click it stays
+    /// put a moment so a second tap makes a real double click.
+    /// The hand only takes over once the index finger points (a resting hand does nothing); holding a
+    /// fist for a moment pauses it until the index finger points again.
     /// </summary>
     internal sealed class HandMouse
     {
-        private const double HoldForDrag = 0.38;     // seconds down before a dip becomes a drag
-        private const double Extended = 1.3;         // tip/PIP distance ratio of a clearly pointing finger
-        private const double Engage = 0.25;          // seconds of pointing before the hand takes the mouse
+        private const double HoldForDrag = 0.32;      // seconds a trigger is held before it becomes drag / scroll
+        private const double Extended = 1.3;          // tip/joint distance ratio of a clearly straight finger
+        private const double Engage = 0.25;           // seconds of pointing before the hand takes the mouse
+        private const double FistToPause = 0.8;       // seconds of fist to pause
+        private const double Rewind = 0.12;           // seconds the pointer jumps back when a trigger starts
+        private const double PostClickHold = 0.32;    // pointer stays put after a click (double clicks)
 
-        private readonly OneEuro _fx = new(1.1, 0.012), _fy = new(1.1, 0.012);
-        private bool _engaged, _indexDown, _middleArmed, _middleDown, _dragging;
-        private double _indexDownAt, _pointingSince = -1;
-        private double _indexBase = Extended, _middleBase = Extended;   // each finger's own "straight" level
-        private double _lastT = -1;
+        private readonly OneEuro _fx = new(0.9, 0.008), _fy = new(0.9, 0.008);
+        private readonly Queue<(double t, double x, double y)> _trail = new();
+        private bool _engaged, _primary, _secondary, _dragging, _scrolling, _secondaryArmed;
+        private double _primaryAt, _secondaryAt, _pointingSince = -1, _fistSince = -1, _lockUntil = -1;
+        private double _indexBase = Extended, _middleBase = Extended;
+        private double _lastT = -1, _lockX, _lockY, _scrollY, _scrollAcc;
         private double _cursorX, _cursorY;
         private bool _hasCursor;
 
-        /// <summary>Pointer position (screen px) and state, for the on-screen indicator.</summary>
-        public event Action<double, double, HandState> Moved;
+        /// <summary>Pointer (screen px), state and how close the next click is (0..1), for the on-screen ring.</summary>
+        public event Action<double, double, HandState, double> Moved;
 
         /// <summary>Diagnostics: report what would be sent instead of moving / clicking the real mouse.</summary>
         public bool DryRun { get; init; }
         public event Action<string> Injected;
+
+        private static HandClickMode Mode => AppSettings.Current.HandClickMode;
 
         public void Update(HandFrame h, double t)
         {
             if (h == null) { Lost(); return; }
             double dt = _lastT < 0 ? 0 : Math.Min(0.2, t - _lastT);
             _lastT = t;
-            if (h.Distance(0, 9) < 8) return;
+            double palm = h.Distance3(0, 9);
+            if (palm < 8) return;
 
-            // pointer: between the index knuckle and fingertip — follows the finger, but barely moves
-            // when the finger dips to click
-            double px = h.X[5] + (h.X[8] - h.X[5]) * 0.35, py = h.Y[5] + (h.Y[8] - h.Y[5]) * 0.35;
+            // ---------------------------------------------------------------- pointer target
+            // pinch: the knuckles (they hardly move while the fingers pinch); dip: between knuckle and tip
+            double px, py;
+            if (Mode == HandClickMode.Pinch) { px = (h.X[5] + h.X[9]) / 2; py = (h.Y[5] + h.Y[9]) / 2; }
+            else { px = h.X[5] + (h.X[8] - h.X[5]) * 0.35; py = h.Y[5] + (h.Y[8] - h.Y[5]) * 0.35; }
             double nx = 1 - px / h.Width, ny = py / h.Height;
             // the comfortable middle of the camera's view covers the whole desktop
             nx = Math.Clamp((nx - 0.2) / 0.6, 0, 1);
-            ny = Math.Clamp((ny - 0.14) / 0.56, 0, 1);
+            ny = Math.Clamp((ny - (Mode == HandClickMode.Pinch ? 0.2 : 0.14)) / 0.56, 0, 1);
             int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
             double sx = _fx.Filter(vx + nx * (vw - 1), t), sy = _fy.Filter(vy + ny * (vh - 1), t);
+            _trail.Enqueue((t, sx, sy));
+            while (_trail.Count > 0 && t - _trail.Peek().t > 0.5) _trail.Dequeue();
 
-            // how straight each finger is: fingertip vs middle joint distance from the wrist
+            // ---------------------------------------------------------------- finger measures
             double index = h.Distance(8, 0) / Math.Max(1, h.Distance(6, 0));
             double middle = h.Distance(12, 0) / Math.Max(1, h.Distance(10, 0));
-            // learn each finger's straight level (slowly forgets, never below "clearly straight")
             _indexBase = Math.Max(Extended, Math.Max(index, _indexBase - 0.04 * dt));
             _middleBase = Math.Max(Extended, Math.Max(middle, _middleBase - 0.04 * dt));
-            double sens = Math.Clamp(AppSettings.Current.HandSensitivity, 0.5, 1.5);
-            double downF = 0.82 + 0.06 * (sens - 1), upF = downF + 0.08;
+            bool pointing = index >= Extended;
 
-            // the hand only takes over once the index finger points (a hand resting on the mouse or
-            // keyboard is ignored)
-            bool pointing = index >= Math.Max(Extended, _indexBase * upF);
+            // a fist held for a moment pauses; pointing again resumes
+            bool fist = Curled(h, 8, 5) && Curled(h, 12, 9) && Curled(h, 16, 13) && Curled(h, 20, 17);
+            if (fist && !_primary && !_secondary) { if (_fistSince < 0) _fistSince = t; } else _fistSince = -1;
+            if (_engaged && _fistSince >= 0 && t - _fistSince >= FistToPause) { Release(); _engaged = false; _pointingSince = -1; }
+
             if (!_engaged)
             {
-                if (pointing) { if (_pointingSince < 0) _pointingSince = t; }
-                else _pointingSince = -1;
+                if (pointing) { if (_pointingSince < 0) _pointingSince = t; } else _pointingSince = -1;
                 if (_pointingSince >= 0 && t - _pointingSince >= Engage) _engaged = true;
-                else { Report(sx, sy, HandState.Paused); return; }
+                else { Report(sx, sy, HandState.Paused, 0); return; }
             }
 
-            // index: dip = click, hold = drag
-            bool indexBent = _indexDown ? index < _indexBase * upF : index < _indexBase * downF;
-            if (!_indexDown && indexBent && !_middleDown) { _indexDown = true; _indexDownAt = t; }
-            else if (_indexDown && !indexBent)
+            // ---------------------------------------------------------------- triggers
+            double sens = Math.Clamp(AppSettings.Current.HandSensitivity, 0.5, 1.5);
+            bool primaryOn, secondaryOn;
+            double progress;
+            if (Mode == HandClickMode.Pinch)
             {
-                _indexDown = false;
+                double close = 0.30 * (0.85 + 0.15 * sens), open = close + 0.12;
+                double pi = h.Distance3(4, 8) / palm, pm = h.Distance3(4, 12) / palm;
+                primaryOn = _primary ? pi < open : pi < close && pm > close * 1.4;                // not a whole-hand close
+                secondaryOn = _secondary ? pm < open : pm < close && pi > open && pm < pi * 0.6;  // clearly the middle finger
+                progress = Math.Clamp((open + 0.25 - Math.Min(pi, pm)) / (open + 0.25 - close), 0, 1);
+            }
+            else
+            {
+                double downF = 0.82 + 0.06 * (sens - 1), upF = downF + 0.08;
+                primaryOn = _primary ? index < _indexBase * upF : index < _indexBase * downF;
+                if (middle >= Math.Max(Extended, _middleBase * upF)) _secondaryArmed = true;
+                else if (!_secondary && middle < Extended && middle >= _middleBase * downF) _secondaryArmed = false;
+                secondaryOn = _secondary ? middle < _middleBase * upF : _secondaryArmed && middle < _middleBase * downF && index >= _indexBase * upF;
+                progress = Math.Clamp((_indexBase - index) / (_indexBase * (1 - downF)), 0, 1);
+            }
+            if (!AppSettings.Current.HandRightClick) secondaryOn = false;
+
+            // primary: tap = click, hold = drag
+            if (!_primary && primaryOn && !_secondary) { _primary = true; _primaryAt = t; FreezeAtRewind(t); }
+            else if (_primary && !primaryOn)
+            {
+                _primary = false;
                 if (_dragging) { Button(0x0004 /*LEFTUP*/); _dragging = false; }
-                else Click(0x0002, 0x0004);
+                else { Click(0x0002, 0x0004); _lockUntil = t + PostClickHold; }
             }
-            if (_indexDown && !_dragging && t - _indexDownAt >= HoldForDrag)
+            if (_primary && !_dragging && t - _primaryAt >= HoldForDrag) { _dragging = true; Button(0x0002 /*LEFTDOWN*/); }
+
+            // secondary: tap = right click, hold + move = scroll
+            if (!_secondary && secondaryOn && !_primary) { _secondary = true; _secondaryAt = t; FreezeAtRewind(t); _scrollY = sy; _scrollAcc = 0; }
+            else if (_secondary && !secondaryOn)
             {
-                _dragging = true;
-                Button(0x0002 /*LEFTDOWN*/);
+                _secondary = false;
+                if (_scrolling) _scrolling = false;
+                else Click(0x0008, 0x0010);   // right down / up
+            }
+            if (_secondary && !_scrolling && t - _secondaryAt >= HoldForDrag) { _scrolling = true; _scrollY = sy; }
+            if (_scrolling)
+            {
+                // hand up = scroll up; one wheel notch per ~28 px of hand travel (on screen scale)
+                _scrollAcc += (_scrollY - sy) / 28.0 * 120;
+                _scrollY = sy;
+                int notches = (int)(_scrollAcc / 40) * 40;
+                if (notches != 0) { Wheel(notches); _scrollAcc -= notches; }
             }
 
-            // middle: only counts once it is raised; a dip and back = right click
-            if (middle >= Math.Max(Extended, _middleBase * upF)) _middleArmed = true;
-            bool middleBent = middle < _middleBase * (_middleDown ? upF : downF);
-            if (_middleArmed && !_middleDown && middleBent && !_indexDown) _middleDown = true;
-            else if (_middleDown && !middleBent)
-            {
-                _middleDown = false;
-                Click(0x0008, 0x0010);   // right down / up
-            }
-            if (!_middleDown && !middleBent && middle < Extended) _middleArmed = false;   // curled away: disarm
-
-            // the pointer holds still while a click is being decided
-            if (!(_indexDown && !_dragging) && !_middleDown) MoveTo(sx, sy);
-            Report(_hasCursor ? _cursorX : sx, _hasCursor ? _cursorY : sy,
-                _dragging ? HandState.Dragging : _indexDown || _middleDown ? HandState.Pressing : HandState.Pointing);
+            // ---------------------------------------------------------------- move
+            bool deciding = (_primary && !_dragging) || _secondary;
+            if (t < _lockUntil && !_primary && Math.Abs(sx - _lockX) + Math.Abs(sy - _lockY) > 30) _lockUntil = -1;   // clearly moving on
+            if (!deciding && t >= _lockUntil) MoveTo(sx, sy);
+            var state = _dragging ? HandState.Dragging : _scrolling ? HandState.Scrolling : deciding ? HandState.Pressing : HandState.Pointing;
+            Report(_hasCursor ? _cursorX : sx, _hasCursor ? _cursorY : sy, state, deciding ? 1 : progress);
         }
 
-        private void Report(double x, double y, HandState s) => Moved?.Invoke(x, y, s);
+        /// <summary>Finger curled into the palm: its tip is no farther from the wrist than its knuckle.</summary>
+        private static bool Curled(HandFrame h, int tip, int knuckle) => h.Distance(tip, 0) < h.Distance(knuckle, 0) * 1.05;
+
+        /// <summary>Puts the pointer back where it was just before the trigger started, and holds it there.</summary>
+        private void FreezeAtRewind(double t)
+        {
+            (double t, double x, double y) at = (t, _cursorX, _cursorY);
+            foreach (var p in _trail) { if (p.t <= t - Rewind) at = p; else break; }
+            MoveTo(at.x, at.y);
+            _lockX = _cursorX; _lockY = _cursorY;
+        }
+
+        private void Report(double x, double y, HandState s, double progress) => Moved?.Invoke(x, y, s, progress);
 
         private void MoveTo(double x, double y)
         {
+            // ignore sub-pixel trembling
+            if (_hasCursor && Math.Abs(x - _cursorX) < 0.8 && Math.Abs(y - _cursorY) < 0.8) return;
             _cursorX = x; _cursorY = y; _hasCursor = true;
             if (!DryRun) SetCursorPos((int)Math.Round(x), (int)Math.Round(y));
+        }
+
+        private void Release()
+        {
+            if (_dragging) Button(0x0004);
+            _dragging = _scrolling = _primary = _secondary = _secondaryArmed = false;
+            _lockUntil = -1;
         }
 
         /// <summary>Hand left the camera: never leave a button held down.</summary>
         public void Lost()
         {
-            if (_dragging) Button(0x0004);
-            _dragging = _indexDown = _middleDown = _middleArmed = _engaged = false;
-            _pointingSince = -1;
+            Release();
+            _engaged = false;
+            _pointingSince = _fistSince = -1;
             _lastT = -1;
             _indexBase = _middleBase = Extended;
             _fx.Reset(); _fy.Reset();
-            Moved?.Invoke(_cursorX, _cursorY, HandState.None);
+            _trail.Clear();
+            Moved?.Invoke(_cursorX, _cursorY, HandState.None, 0);
         }
 
         // ------------------------------------------------------------------ input injection
@@ -131,23 +197,32 @@ namespace OpenTaskbar.HandControl
         [DllImport("user32")] private static extern bool SetCursorPos(int x, int y);
         [DllImport("user32")] private static extern int GetSystemMetrics(int i);
 
+        private void Send(params MOUSEINPUT[] events)
+        {
+            if (DryRun) return;
+            var inputs = new INPUT[events.Length];
+            for (int i = 0; i < events.Length; i++) inputs[i] = new INPUT { type = 0, mi = events[i] };
+            SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        }
+
         private void Button(uint flag)
         {
             Injected?.Invoke(flag switch { 0x2 => "left-down", 0x4 => "left-up", _ => flag.ToString("x") });
-            if (DryRun) return;
-            var i = new[] { new INPUT { type = 0, mi = new MOUSEINPUT { dwFlags = flag } } };
-            SendInput(1, i, Marshal.SizeOf<INPUT>());
+            Send(new MOUSEINPUT { dwFlags = flag });
         }
 
         private void Click(uint downFlag, uint upFlag)
         {
             Injected?.Invoke(downFlag == 0x8 ? "right-click" : "left-click");
-            if (DryRun) return;
-            var i = new[] { new INPUT { type = 0, mi = new MOUSEINPUT { dwFlags = downFlag } }, new INPUT { type = 0, mi = new MOUSEINPUT { dwFlags = upFlag } } };
-            SendInput(2, i, Marshal.SizeOf<INPUT>());
+            Send(new MOUSEINPUT { dwFlags = downFlag }, new MOUSEINPUT { dwFlags = upFlag });
+        }
+
+        private void Wheel(int delta)
+        {
+            Injected?.Invoke($"scroll {delta}");
+            Send(new MOUSEINPUT { dwFlags = 0x0800 /*WHEEL*/, mouseData = unchecked((uint)delta) });
         }
     }
-    public enum HandState { None, Pointing, Pressing, Dragging, Paused }
 
     /// <summary>One-Euro filter: steady when the hand is still, responsive when it moves fast.</summary>
     internal sealed class OneEuro

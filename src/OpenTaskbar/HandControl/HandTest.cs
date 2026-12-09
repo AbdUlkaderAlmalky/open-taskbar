@@ -14,44 +14,55 @@ namespace OpenTaskbar.HandControl
     /// </summary>
     internal static class HandTest
     {
-        /// <summary>OpenTaskbar --handsim: scripted finger movements through the gesture engine (dry run).</summary>
+        /// <summary>OpenTaskbar --handsim: scripted hand movements through the gesture engine (dry run).</summary>
         public static void Simulate(Application app)
         {
-            var log = new StringBuilder("hand gesture simulation\n");
+            var log = new StringBuilder("hand gesture simulation (pinch mode)\n");
+            AppSettings.Current.HandClickMode = HandClickMode.Pinch;
+            AppSettings.Current.HandRightClick = true;
             var mouse = new HandMouse { DryRun = true };
             double now = 0;
-            mouse.Injected += e => log.AppendLine($"  {now:0.00}s  {e}");
-            HandFrame Hand(double index, double middle)
+            mouse.Injected += e => log.AppendLine($"    → {now:0.00}s  {e}");
+            // a right hand, palm to the camera: wrist at the bottom, fingers up (palm length ≈ 100 px)
+            HandFrame Hand(double index, double middle, int thumbTo, double gap, double dy, bool fist = false)
             {
                 var h = new HandFrame { Width = 640, Height = 480, Score = 0.9f };
-                void P(int i, double x, double y) { h.X[i] = (float)x; h.Y[i] = (float)y; }
-                P(0, 320, 420); P(5, 310, 320); P(9, 330, 318); P(13, 350, 322);
-                P(6, 308, 270); P(10, 332, 268);                     // middle joints 150 px from the wrist
+                void P(int i, double x, double y) { h.X[i] = (float)x; h.Y[i] = (float)(y + dy); }
+                P(0, 320, 420); P(5, 310, 320); P(9, 330, 318); P(13, 350, 322); P(17, 368, 332);
+                P(6, 308, 270); P(10, 332, 268); P(14, 352, 274); P(18, 370, 292);
+                if (fist) { index = 0.9; middle = 0.9; }
                 P(8, 306, 420 - 150 * index); P(12, 334, 420 - 150 * middle);
+                P(16, 354, fist ? 330 : 205); P(20, 372, fist ? 340 : 240);
+                if (thumbTo > 0) P(4, h.X[thumbTo] + gap * 100, h.Y[thumbTo] - dy);   // thumb tip next to that finger tip
+                else P(4, 255, 330);
                 return h;
             }
-            void Run(string what, double seconds, double index, double middle)
+            void Run(string what, double seconds, double index, double middle, int thumbTo = 0, double gap = 1, double dyFrom = 0, double dyTo = 0, bool fist = false)
             {
-                log.AppendLine($"{now:0.00}s {what} (index {index:0.00}, middle {middle:0.00})");
-                for (double t = 0; t < seconds; t += 1 / 30.0) { now += 1 / 30.0; mouse.Update(Hand(index, middle), now); }
+                log.AppendLine($"{now:0.00}s {what}");
+                int n = (int)Math.Round(seconds * 30);
+                for (int i = 0; i < n; i++) { now += 1 / 30.0; mouse.Update(Hand(index, middle, thumbTo, gap, dyFrom + (dyTo - dyFrom) * i / Math.Max(1, n - 1), fist), now); }
             }
-            Run("hand resting on the mouse", 1.5, 1.12, 1.0);
-            Run("index points (pointer takes over)", 0.6, 1.45, 0.95);
-            Run("quick dip", 0.15, 1.08, 0.95);
-            Run("back up", 0.4, 1.45, 0.95);
-            Run("dip", 0.12, 1.08, 0.95); Run("up", 0.12, 1.45, 0.95);
-            Run("dip again (double click)", 0.12, 1.08, 0.95); Run("up", 0.5, 1.45, 0.95);
-            Run("dip and hold (drag)", 0.9, 1.08, 0.95);
-            Run("lift (drop)", 0.5, 1.45, 0.95);
-            Run("middle raised too", 0.5, 1.45, 1.45);
-            Run("middle dips", 0.15, 1.45, 1.08);
-            Run("middle back up (right click)", 0.4, 1.45, 1.45);
-            Run("hand leaves", 0.1, 1.45, 1.45);
+            Run("hand resting on the mouse (expect nothing)", 1.5, 1.12, 1.0);
+            Run("index points: pointer takes over", 0.6, 1.45, 0.95);
+            Run("middle finger moves about on its own (expect nothing)", 0.6, 1.45, 1.1);
+            Run("open hand, middle dips (expect nothing)", 0.3, 1.45, 1.45); Run("", 0.2, 1.45, 1.05); Run("", 0.3, 1.45, 1.45);
+            Run("quick pinch thumb + index (expect click)", 0.15, 1.3, 0.95, 8, 0.08); Run("release", 0.45, 1.45, 0.95);
+            Run("pinch", 0.12, 1.3, 0.95, 8, 0.08); Run("release", 0.12, 1.45, 0.95);
+            Run("pinch again (expect double click)", 0.12, 1.3, 0.95, 8, 0.08); Run("release", 0.5, 1.45, 0.95);
+            Run("pinch and hold while moving (expect drag)", 0.9, 1.3, 0.95, 8, 0.08, 0, 40); Run("release (drop)", 0.5, 1.45, 0.95, 0, 1, 40, 40);
+            Run("thumb + middle quick pinch (expect right click)", 0.15, 1.45, 1.1, 12, 0.08); Run("release", 0.5, 1.45, 0.95);
+            Run("thumb + middle hold, hand moves up (expect scrolling up)", 1.0, 1.45, 1.1, 12, 0.08, 0, -60); Run("release (expect no right click)", 0.5, 1.45, 0.95, 0, 1, -60, -60);
+            Run("whole hand closes, thumb near both fingers (expect nothing)", 0.3, 1.2, 1.18, 8, 0.12); Run("open", 0.4, 1.45, 0.95);
+            Run("fist held (expect pause)", 1.2, 0.9, 0.9, 0, 1, 0, 0, true);
+            Run("pinch while paused (expect nothing)", 0.15, 1.0, 0.95, 8, 0.08); Run("release", 0.3, 1.0, 0.95);
+            Run("index points again: resumes", 0.5, 1.45, 0.95);
+            Run("quick pinch (expect click)", 0.15, 1.3, 0.95, 8, 0.08); Run("release", 0.4, 1.45, 0.95);
+            Run("hand leaves", 0.1, 1.45, 0.95);
             mouse.Update(null, now);
             try { File.WriteAllText(Path.Combine(AppSettings.Folder, "handsim.log"), log.ToString()); } catch { }
             app.Shutdown();
         }
-
         public static async Task RunAsync(Application app)
         {
             var log = new StringBuilder($"OpenTaskbar hand test {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n");
@@ -74,12 +85,12 @@ namespace OpenTaskbar.HandControl
                     hands++;
                     if (hands % 15 == 1)
                         log.AppendLine($"  hand {h.Score:0.00}  wrist=({h.X[0]:0},{h.Y[0]:0}) index tip=({h.X[8]:0},{h.Y[8]:0})  " +
-                                       $"index ratio={h.Distance(8, 0) / Math.Max(1, h.Distance(6, 0)):0.00} middle ratio={h.Distance(12, 0) / Math.Max(1, h.Distance(10, 0)):0.00}");
+                                       $"index ratio={h.Distance(8, 0) / Math.Max(1, h.Distance(6, 0)):0.00} pinch index={h.Distance3(4, 8) / Math.Max(1, h.Distance3(0, 9)):0.00} pinch middle={h.Distance3(4, 12) / Math.Max(1, h.Distance3(0, 9)):0.00}");
                 }
             };
             var start = Stopwatch.StartNew();
             bool ok = await tracker.StartAsync();
-            log.AppendLine($"start: {(ok ? "ok" : "FAILED " + failure)} in {start.ElapsedMilliseconds} ms");
+            log.AppendLine($"start: {(ok ? "ok" : "FAILED " + failure)} in {start.ElapsedMilliseconds} ms, inference on {(HandTracker.OnGpu ? "GPU" : "CPU")}");
             if (ok) await Task.Delay(8000);
             tracker.Dispose();
             lock (gate)
