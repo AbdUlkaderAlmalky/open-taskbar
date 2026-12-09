@@ -4,7 +4,8 @@ using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading;
 using System.Threading.Tasks;
-using Windows.AI.MachineLearning;
+using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
 using Windows.Graphics.Imaging;
 using Windows.Media.Capture;
 using Windows.Media.Capture.Frames;
@@ -40,7 +41,8 @@ namespace OpenTaskbar.HandControl
 
         private MediaCapture _capture;
         private MediaFrameReader _reader;
-        private LearningModelSession _palm, _land;
+        private InferenceSession _palm, _land;
+        private byte[] _palmModel, _landModel;
         private int _busy;
         private byte[] _frame;
         private int _w, _h;
@@ -56,9 +58,11 @@ namespace OpenTaskbar.HandControl
             // preparing the models (GPU compile) and opening the camera both take a moment: do them together
             var models = Task.Run(() =>
             {
-                var dir = ExtractModels();
-                _palm = Session(Path.Combine(dir, "palm_detection_mediapipe_2023feb.onnx"));
-                _land = Session(Path.Combine(dir, "handpose_estimation_mediapipe_2023feb.onnx"));
+                _palmModel = Resource("palm_detection_mediapipe_2023feb.onnx");
+                _landModel = Resource("handpose_estimation_mediapipe_2023feb.onnx");
+                // OPENTASKBAR_HAND_CPU=1 (diagnostics) forces the CPU path
+                _palm = Session(_palmModel, gpu: Environment.GetEnvironmentVariable("OPENTASKBAR_HAND_CPU") == null);
+                _land = Session(_landModel, gpu: OnGpu);
             });
 
             try
@@ -115,40 +119,48 @@ namespace OpenTaskbar.HandControl
             StreamingCaptureMode = StreamingCaptureMode.Video
         };
 
-        /// <summary>Runs on the GPU (DirectML) when it can — lower latency, less CPU — otherwise on the CPU.</summary>
-        private static LearningModelSession Session(string path)
+        /// <summary>
+        /// ONNX Runtime ships with the app, so the models run the same on every Windows 10 / 11 build
+        /// (the Windows ML built into older Windows 10 versions can't read them). On the GPU through
+        /// DirectML when the graphics driver allows, otherwise on the CPU.
+        /// </summary>
+        private static InferenceSession Session(byte[] model, bool gpu)
         {
-            var model = LearningModel.LoadFromFilePath(path);
-            try
+            if (gpu)
             {
-                var s = new LearningModelSession(model, new LearningModelDevice(LearningModelDeviceKind.DirectXHighPerformance));
-                OnGpu = true;
-                return s;
+                try
+                {
+                    var o = new SessionOptions
+                    {
+                        EnableMemoryPattern = false,
+                        ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+                        GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL
+                    };
+                    o.AppendExecutionProvider_DML(0);
+                    var s = new InferenceSession(model, o);
+                    OnGpu = true;
+                    return s;
+                }
+                catch (Exception ex) { App.Log(new Exception("Hand tracking: GPU inference unavailable, using the CPU", ex)); }
             }
-            catch { return new LearningModelSession(model, new LearningModelDevice(LearningModelDeviceKind.Cpu)); }
+            OnGpu = false;
+            return new InferenceSession(model, new SessionOptions
+            {
+                GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4)
+            });
         }
 
         public static bool OnGpu { get; private set; }
 
-        /// <summary>The models ship inside the exe; Windows ML loads them from files.</summary>
-        private static string ExtractModels()
+        /// <summary>The models ship inside the exe and load straight from memory (nothing written to disk).</summary>
+        private static byte[] Resource(string file)
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenTaskbar", "Models");
-            Directory.CreateDirectory(dir);
-            var asm = typeof(HandTracker).Assembly;
-            foreach (var name in asm.GetManifestResourceNames().Where(n => n.StartsWith("Models.")))
-            {
-                var target = Path.Combine(dir, name["Models.".Length..]);
-                using var src = asm.GetManifestResourceStream(name);
-                if (src == null) continue;
-                if (File.Exists(target) && new FileInfo(target).Length == src.Length) continue;
-                var tmp = target + ".tmp";
-                using (var dst = File.Create(tmp)) src.CopyTo(dst);
-                File.Move(tmp, target, true);
-            }
-            return dir;
+            using var s = typeof(HandTracker).Assembly.GetManifestResourceStream("Models." + file) ?? throw new FileNotFoundException(file);
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            return ms.ToArray();
         }
-
         private void OnFrame(MediaFrameReader reader, MediaFrameArrivedEventArgs args)
         {
             if (_stopped || Interlocked.Exchange(ref _busy, 1) == 1) return;
@@ -196,7 +208,7 @@ namespace OpenTaskbar.HandControl
                     _palmIn[o] = r; _palmIn[o + 1] = g; _palmIn[o + 2] = b;
                 }
             }
-            var outs = Run(_palm, _palmIn, PalmSize, "Identity", "Identity_1");
+            var outs = Run(palm: true, _palmIn, PalmSize);
             float[] reg = outs.a, scores = outs.b;
             int best = -1; float bestScore = float.MinValue;
             for (int i = 0; i < scores.Length; i++) if (scores[i] > bestScore) { bestScore = scores[i]; best = i; }
@@ -234,7 +246,7 @@ namespace OpenTaskbar.HandControl
                     _landIn[o] = r; _landIn[o + 1] = g; _landIn[o + 2] = b;
                 }
             }
-            var outs = Run(_land, _landIn, LandSize, "Identity", "Identity_1");
+            var outs = Run(palm: false, _landIn, LandSize);
             float[] lm = outs.a;
             float presence = outs.b.Length > 0 ? outs.b[0] : 0;
             if (presence < 0 || presence > 1) presence = Sigmoid(presence);
@@ -299,16 +311,33 @@ namespace OpenTaskbar.HandControl
             r = (f[i00 + 2] * w00 + f[i10 + 2] * w10 + f[i01 + 2] * w01 + f[i11 + 2] * w11) / 255f;
         }
 
-        private static (float[] a, float[] b) Run(LearningModelSession session, float[] input, int size, string outA, string outB)
+        /// <summary>Runs one model; if the GPU fails mid-way (driver reset…) both models move to the CPU and carry on.</summary>
+        private (float[] a, float[] b) Run(bool palm, float[] input, int size)
         {
-            var binding = new LearningModelBinding(session);
-            binding.Bind(session.Model.InputFeatures[0].Name, TensorFloat.CreateFromArray(new long[] { 1, size, size, 3 }, input));
-            var result = session.Evaluate(binding, "hand");
-            var a = ((TensorFloat)result.Outputs[outA]).GetAsVectorView().ToArray();
-            var b = ((TensorFloat)result.Outputs[outB]).GetAsVectorView().ToArray();
-            return (a, b);
+            try { return Eval(palm ? _palm : _land, input, size); }
+            catch (Exception ex) when (OnGpu)
+            {
+                App.Log(new Exception("Hand tracking: GPU inference failed, switching to the CPU", ex));
+                var oldPalm = _palm; var oldLand = _land;
+                _palm = Session(_palmModel, gpu: false);
+                _land = Session(_landModel, gpu: false);
+                try { oldPalm.Dispose(); oldLand.Dispose(); } catch { }
+                return Eval(palm ? _palm : _land, input, size);
+            }
         }
 
+        private static (float[] a, float[] b) Eval(InferenceSession session, float[] input, int size)
+        {
+            var tensor = new DenseTensor<float>(input, new[] { 1, size, size, 3 });
+            using var results = session.Run(new[] { NamedOnnxValue.CreateFromTensor(session.InputMetadata.Keys.First(), tensor) });
+            float[] a = null, b = null;
+            foreach (var r in results)
+            {
+                if (r.Name == "Identity") a = r.AsEnumerable<float>().ToArray();
+                else if (r.Name == "Identity_1") b = r.AsEnumerable<float>().ToArray();
+            }
+            return (a ?? Array.Empty<float>(), b ?? Array.Empty<float>());
+        }
         /// <summary>SSD anchors of the 192 px palm model: strides 8 (2 per cell) and 16 (6 per cell).</summary>
         private static (float x, float y)[] MakeAnchors()
         {
@@ -333,6 +362,10 @@ namespace OpenTaskbar.HandControl
             try { if (_reader != null) { _reader.FrameArrived -= OnFrame; _ = _reader.StopAsync(); _reader.Dispose(); } } catch { }
             try { _capture?.Dispose(); } catch { }
             _reader = null; _capture = null;
+            // let a frame that is still being processed finish before the models go away
+            for (int i = 0; i < 50 && Volatile.Read(ref _busy) == 1; i++) Thread.Sleep(10);
+            try { _palm?.Dispose(); _land?.Dispose(); } catch { }
+            _palm = _land = null;
         }
     }
 }

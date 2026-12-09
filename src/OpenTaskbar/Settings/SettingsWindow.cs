@@ -188,6 +188,7 @@ namespace OpenTaskbar.Settings
                 Toggle(L.T("clipboardHistory"), () => A.ClipboardHistory, v => A.ClipboardHistory = v),
                 Toggle(L.T("handHotkey"), () => A.HandHotkey, v => A.HandHotkey = v),
                 Segment(L.T("handMode"), Enum<HandControl.HandClickMode>("hm"), () => A.HandClickMode, v => A.HandClickMode = v),
+                Segment(L.T("handPointer"), Enum<HandControl.HandPointerMode>("hp"), () => A.HandPointerMode, v => A.HandPointerMode = v),
                 Toggle(L.T("handRightClick"), () => A.HandRightClick, v => A.HandRightClick = v),
                 Slider(L.T("handSensitivity"), 0.5, 1.5, () => A.HandSensitivity, v => A.HandSensitivity = Math.Round(v, 2), v => $"{v * 100:0}%")));
             p.Children.Add(Note(L.T("handHelp")));

@@ -60,6 +60,34 @@ namespace OpenTaskbar.HandControl
             Run("quick pinch (expect click)", 0.15, 1.3, 0.95, 8, 0.08); Run("release", 0.4, 1.45, 0.95);
             Run("hand leaves", 0.1, 1.45, 0.95);
             mouse.Update(null, now);
+
+            // precision: the same hand travel, slowly and quickly (precise mode)
+            AppSettings.Current.HandPointerMode = HandPointerMode.Precise;
+            double lastX = 0;
+            mouse.Moved += (x, y, s, p) => lastX = x;
+            double Travel(double viewFraction, double seconds)
+            {
+                var m2 = mouse; double start = double.NaN;
+                int n = (int)Math.Round(seconds * 30);
+                Run("point", 0.5, 1.45, 0.95);
+                start = lastX;
+                for (int i = 0; i < n; i++)
+                {
+                    now += 1 / 30.0;
+                    var h = Hand(1.45, 0.95, 0, 1, 0);
+                    double shift = -viewFraction * 640 * (i + 1) / n;   // camera is mirrored: moving left in the image = right on screen
+                    for (int k = 0; k < 21; k++) h.X[k] += (float)shift;
+                    mouse.Update(h, now);
+                }
+                for (int i = 0; i < 10; i++) { now += 1 / 30.0; var h = Hand(1.45, 0.95, 0, 1, 0); for (int k = 0; k < 21; k++) h.X[k] -= (float)(viewFraction * 640); mouse.Update(h, now); }
+                double moved = lastX - start;
+                mouse.Update(null, now);
+                return moved;
+            }
+            double slow = Travel(0.02, 1.0), fast = Travel(0.02, 0.06);
+            log.AppendLine($"precision: hand moves 2 % of the camera view → slowly: {slow:0} px, quickly: {fast:0} px");
+            double big = Travel(0.25, 0.35);
+            log.AppendLine($"           hand moves 25 % of the view quickly → {big:0} px");
             try { File.WriteAllText(Path.Combine(AppSettings.Folder, "handsim.log"), log.ToString()); } catch { }
             app.Shutdown();
         }

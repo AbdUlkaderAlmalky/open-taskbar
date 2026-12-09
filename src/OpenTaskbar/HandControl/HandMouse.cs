@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using OpenTaskbar.Core;
@@ -6,6 +6,8 @@ using OpenTaskbar.Core;
 namespace OpenTaskbar.HandControl
 {
     public enum HandClickMode { Pinch, Dip }
+    /// <summary>Precise: moves like a mouse with acceleration (slow hand = fine steps). Direct: the camera view maps onto the screen.</summary>
+    public enum HandPointerMode { Precise, Direct }
     public enum HandState { None, Pointing, Pressing, Dragging, Scrolling, Paused }
 
     /// <summary>
@@ -31,6 +33,10 @@ namespace OpenTaskbar.HandControl
         private const double PostClickHold = 0.32;    // pointer stays put after a click (double clicks)
 
         private readonly OneEuro _fx = new(0.9, 0.008), _fy = new(0.9, 0.008);
+        // precise mode: landmark smoothing in camera space (fractions of the view) and the pointer it drives
+        private readonly OneEuro _hx = new(1.0, 4.0), _hy = new(1.0, 4.0);
+        private double _lastHx, _lastHy, _relT = -1, _tx, _ty;
+        private bool _hasTarget;
         private readonly Queue<(double t, double x, double y)> _trail = new();
         private bool _engaged, _primary, _secondary, _dragging, _scrolling, _secondaryArmed;
         private double _primaryAt, _secondaryAt, _pointingSince = -1, _fistSince = -1, _lockUntil = -1;
@@ -61,12 +67,45 @@ namespace OpenTaskbar.HandControl
             double px, py;
             if (Mode == HandClickMode.Pinch) { px = (h.X[5] + h.X[9]) / 2; py = (h.Y[5] + h.Y[9]) / 2; }
             else { px = h.X[5] + (h.X[8] - h.X[5]) * 0.35; py = h.Y[5] + (h.Y[8] - h.Y[5]) * 0.35; }
-            double nx = 1 - px / h.Width, ny = py / h.Height;
-            // the comfortable middle of the camera's view covers the whole desktop
-            nx = Math.Clamp((nx - 0.2) / 0.6, 0, 1);
-            ny = Math.Clamp((ny - (Mode == HandClickMode.Pinch ? 0.2 : 0.14)) / 0.56, 0, 1);
             int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
-            double sx = _fx.Filter(vx + nx * (vw - 1), t), sy = _fy.Filter(vy + ny * (vh - 1), t);
+            double sx, sy, handY;   // handY: the hand's own height on screen scale (scrolling uses it in both modes)
+            if (AppSettings.Current.HandPointerMode == HandPointerMode.Precise)
+            {
+                // like a mouse: the hand's movement (not its position) moves the pointer, with acceleration —
+                // slow movements give fine, precise steps, quick ones cross the screen
+                double hx = 1 - px / h.Width, hy = py / h.Height;          // mirrored, 0..1 of the camera view
+                hx = _hx.Filter(hx, t); hy = _hy.Filter(hy, t);           // steady the landmarks first
+                if (_relT < 0 || !_hasTarget)
+                {
+                    if (!_hasTarget) { GetCursorPos(out var c); _tx = c.X; _ty = c.Y; _hasTarget = true; }
+                }
+                else
+                {
+                    double ddx = hx - _lastHx, ddy = hy - _lastHy, step = Math.Max(1e-3, t - _relT);
+                    double speed = Math.Sqrt(ddx * ddx + ddy * ddy) / step;     // view widths per second
+                    double s = Math.Clamp((speed - 0.05) / (0.9 - 0.05), 0, 1);
+                    double gain = 0.38 + (3.0 - 0.38) * s * s * (3 - 2 * s);      // smoothstep: 0.38× … 3×
+                    double baseGain = GetSystemMetrics(0) / 0.6;               // 1× = 60 % of the view crosses the main screen
+                    bool hold = (_primary && !_dragging) || _secondary;        // a click is being decided: don't drift
+                    if (!hold && _engaged)
+                    {
+                        _tx = Math.Clamp(_tx + ddx * baseGain * gain, vx, vx + vw - 1);
+                        _ty = Math.Clamp(_ty + ddy * baseGain * gain * 1.15, vy, vy + vh - 1);   // arms move less up/down
+                    }
+                }
+                _lastHx = hx; _lastHy = hy; _relT = t;
+                sx = _tx; sy = _ty;
+                handY = vy + hy * (vh - 1) / 0.56;
+            }
+            else
+            {
+                double nx = 1 - px / h.Width, ny = py / h.Height;
+                // the comfortable middle of the camera's view covers the whole desktop
+                nx = Math.Clamp((nx - 0.2) / 0.6, 0, 1);
+                ny = Math.Clamp((ny - (Mode == HandClickMode.Pinch ? 0.2 : 0.14)) / 0.56, 0, 1);
+                sx = _fx.Filter(vx + nx * (vw - 1), t); sy = _fy.Filter(vy + ny * (vh - 1), t);
+                handY = sy;
+            }
             _trail.Enqueue((t, sx, sy));
             while (_trail.Count > 0 && t - _trail.Peek().t > 0.5) _trail.Dequeue();
 
@@ -123,19 +162,19 @@ namespace OpenTaskbar.HandControl
             if (_primary && !_dragging && t - _primaryAt >= HoldForDrag) { _dragging = true; Button(0x0002 /*LEFTDOWN*/); }
 
             // secondary: tap = right click, hold + move = scroll
-            if (!_secondary && secondaryOn && !_primary) { _secondary = true; _secondaryAt = t; FreezeAtRewind(t); _scrollY = sy; _scrollAcc = 0; }
+            if (!_secondary && secondaryOn && !_primary) { _secondary = true; _secondaryAt = t; FreezeAtRewind(t); _scrollY = handY; _scrollAcc = 0; }
             else if (_secondary && !secondaryOn)
             {
                 _secondary = false;
                 if (_scrolling) _scrolling = false;
                 else Click(0x0008, 0x0010);   // right down / up
             }
-            if (_secondary && !_scrolling && t - _secondaryAt >= HoldForDrag) { _scrolling = true; _scrollY = sy; }
+            if (_secondary && !_scrolling && t - _secondaryAt >= HoldForDrag) { _scrolling = true; _scrollY = handY; }
             if (_scrolling)
             {
                 // hand up = scroll up; one wheel notch per ~28 px of hand travel (on screen scale)
-                _scrollAcc += (_scrollY - sy) / 28.0 * 120;
-                _scrollY = sy;
+                _scrollAcc += (_scrollY - handY) / 28.0 * 120;
+                _scrollY = handY;
                 int notches = (int)(_scrollAcc / 40) * 40;
                 if (notches != 0) { Wheel(notches); _scrollAcc -= notches; }
             }
@@ -158,6 +197,7 @@ namespace OpenTaskbar.HandControl
             foreach (var p in _trail) { if (p.t <= t - Rewind) at = p; else break; }
             MoveTo(at.x, at.y);
             _lockX = _cursorX; _lockY = _cursorY;
+            _tx = _cursorX; _ty = _cursorY;   // precise mode carries on from the rewound spot (no jump after the click)
         }
 
         private void Report(double x, double y, HandState s, double progress) => Moved?.Invoke(x, y, s, progress);
@@ -185,7 +225,8 @@ namespace OpenTaskbar.HandControl
             _pointingSince = _fistSince = -1;
             _lastT = -1;
             _indexBase = _middleBase = Extended;
-            _fx.Reset(); _fy.Reset();
+            _fx.Reset(); _fy.Reset(); _hx.Reset(); _hy.Reset();
+            _relT = -1; _hasTarget = false;   // re-start from wherever the pointer is next time
             _trail.Clear();
             Moved?.Invoke(_cursorX, _cursorY, HandState.None, 0);
         }
@@ -196,6 +237,8 @@ namespace OpenTaskbar.HandControl
         [DllImport("user32")] private static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32")] private static extern bool SetCursorPos(int x, int y);
         [DllImport("user32")] private static extern int GetSystemMetrics(int i);
+        [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+        [DllImport("user32")] private static extern bool GetCursorPos(out POINT p);
 
         private void Send(params MOUSEINPUT[] events)
         {

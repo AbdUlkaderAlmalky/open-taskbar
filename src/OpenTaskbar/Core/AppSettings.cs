@@ -161,6 +161,8 @@ namespace OpenTaskbar.Core
         public HandControl.HandClickMode HandClickMode { get; set; } = HandControl.HandClickMode.Pinch;
         /// <summary>Right click (and scrolling) with the middle finger.</summary>
         public bool HandRightClick { get; set; } = true;
+        /// <summary>Precise (mouse-like, with acceleration) or direct (camera view = screen).</summary>
+        public HandControl.HandPointerMode HandPointerMode { get; set; } = HandControl.HandPointerMode.Precise;
         /// <summary>Files parked on the island's shelf.</summary>
         public List<string> Shelf { get; set; } = new();
         public DockSettings Dock { get; set; } = new();
