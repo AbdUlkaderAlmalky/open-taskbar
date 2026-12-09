@@ -22,7 +22,10 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
-    <Resource Include="Assets\Fonts\*.ttf" />  </ItemGroup>
+    <Resource Include="Assets\Fonts\*.ttf" />
+    <!-- hand tracking models (OpenCV Zoo, Apache-2.0), extracted on first use -->
+    <EmbeddedResource Include="Assets\Models\*.onnx" LogicalName="Models.%(Filename)%(Extension)" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="ManagedShell" Version="0.0.374" />

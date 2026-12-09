@@ -29,7 +29,7 @@ namespace OpenTaskbar.ControlCenter
         private static readonly Color Ink = Color.FromRgb(0x1C, 0x1C, 0x1E);
 
         private readonly StackPanel _root = new() { Margin = new Thickness(Pad) };
-        private ToggleTile _wifi, _bt, _hotspot, _mic, _focus;
+        private ToggleTile _wifi, _bt, _hotspot, _mic, _focus, _hand;
         private RoundButton _dark;
         private FrameworkElement _brightCard;
         private ThinSlider _bright, _volume;
@@ -135,7 +135,7 @@ namespace OpenTaskbar.ControlCenter
                 if (c > 0) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Gap) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Cell) });
             }
-            for (int r = 0; r < 6; r++)
+            for (int r = 0; r < 7; r++)
             {
                 if (r > 0) grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Gap) });
                 grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Cell) });
@@ -177,6 +177,11 @@ namespace OpenTaskbar.ControlCenter
             Put(new RoundButton("", L.T("cc.clock"), () => { BeginClose(); Run("ms-clock:"); }), 5, 0);
             Put(new RoundButton("", L.T("cc.winSettings"), () => { BeginClose(); Run("ms-settings:"); }), 5, 1);
             Put(new ToggleTile("", L.T("cc.calculator"), () => { BeginClose(); Run("calculator:"); }, null, BeginClose, compact: true, launcher: true), 5, 2, 2);
+            // row 7: hand control · Spotlight · night light
+            _hand = new ToggleTile("\uE8B8", L.T("cc.hand"), () => { BeginClose(); HandControl.HandControlService.Toggle(); }, null, BeginClose);
+            Put(_hand, 6, 0, 2);
+            Put(new RoundButton("\uE721", "Spotlight", () => { BeginClose(); App.OpenSpotlight(); }), 6, 2);
+            Put(new RoundButton("\uE793", L.T("cc.nightLight"), () => { BeginClose(); Run("ms-settings:nightlight"); }), 6, 3);
             _root.Children.Add(grid);
             _root.Children.Add(Spacer(Gap));
 
@@ -283,6 +288,7 @@ namespace OpenTaskbar.ControlCenter
             bool micOn = VolumeService.Instance.HasMic && !VolumeService.Instance.MicMuted;
             _mic.Set(micOn, !VolumeService.Instance.HasMic ? L.T("cc.unavailable") : micOn ? L.T("cc.on") : L.T("cc.muted"));
             _dark.Set(QuickControls.WindowsDark);
+            _hand.Set(HandControl.HandControlService.On, HandControl.HandControlService.On ? L.T("cc.on") + " · Ctrl+Alt+H" : "Ctrl+Alt+H");
             var f = FocusTimer.Instance;
             _focus.Set(f.Running, f.Running ? $"{(int)f.Remaining.TotalMinutes}:{f.Remaining.Seconds:00}" : null);
         }

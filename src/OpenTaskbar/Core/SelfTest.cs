@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -28,7 +28,7 @@ namespace OpenTaskbar.Core
             ["Island.TopOffset"] = (0, 40), ["Island.CompactWidth"] = (120, 340), ["Island.CompactHeight"] = (26, 46),
             ["Island.ExpandedWidth"] = (460, 760), ["Island.ClaudeAlertPercent"] = (50, 100), ["MenuBar.Height"] = (26, 44),
             ["Monitor.RefreshSeconds"] = (1, 10), ["Claude.WeeklyResetHour"] = (0, 23),
-            ["TintOpacity"] = (0, 0.9), ["Gloss"] = (0, 0.5), ["Border"] = (0, 1), ["Shadow"] = (0, 0.8)
+            ["TintOpacity"] = (0, 0.9), ["HandSensitivity"] = (0.5, 1.5), ["Gloss"] = (0, 0.5), ["Border"] = (0, 1), ["Shadow"] = (0, 0.8)
         };
 
         public static async Task Run()

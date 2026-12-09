@@ -185,7 +185,10 @@ namespace OpenTaskbar.Settings
                 Toggle(L.T("spotlight"), () => A.SpotlightEnabled, v => A.SpotlightEnabled = v),
                 Toggle(L.T("missionControl"), () => A.MissionControlEnabled, v => A.MissionControlEnabled = v),
                 Toggle(L.T("controlCenterOn"), () => A.ControlCenterEnabled, v => A.ControlCenterEnabled = v),
-                Toggle(L.T("clipboardHistory"), () => A.ClipboardHistory, v => A.ClipboardHistory = v)));
+                Toggle(L.T("clipboardHistory"), () => A.ClipboardHistory, v => A.ClipboardHistory = v),
+                Toggle(L.T("handHotkey"), () => A.HandHotkey, v => A.HandHotkey = v),
+                Slider(L.T("handSensitivity"), 0.5, 1.5, () => A.HandSensitivity, v => A.HandSensitivity = Math.Round(v, 2), v => $"{v * 100:0}%")));
+            p.Children.Add(Note(L.T("handHelp")));
             p.Children.Add(Group(null,
                 Segment(L.T("theme"), Enum<ThemeMode>("th"), () => A.Theme, v => A.Theme = v),
                 Segment(L.T("motion"), Enum<MotionStyle>("m"), () => A.Motion, v => A.Motion = v),

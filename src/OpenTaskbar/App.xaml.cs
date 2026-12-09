@@ -62,6 +62,15 @@ namespace OpenTaskbar
                 Shutdown();
                 return;
             }
+            if (e.Args.Length > 0 && e.Args[0] == "--handsim") { AppSettings.Load(); HandControl.HandTest.Simulate(this); return; }
+            if (e.Args.Length > 0 && e.Args[0] == "--handtest")
+            {
+                // diagnostics: run the hand tracker for a few seconds and log timings (no mouse, no images kept)
+                AppSettings.Load();
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                _ = HandControl.HandTest.RunAsync(this);
+                return;
+            }
             if (e.Args.Length == 2 && e.Args[0] == "--set-startup")
             {
                 // used by the installer / uninstaller: OpenTaskbar --set-startup on|off
@@ -213,6 +222,7 @@ namespace OpenTaskbar
             Hotkeys.UnregisterAll();
             SystemTray.Stop();
             AppSettings.SaveNow();
+            try { HandControl.HandControlService.Stop(); } catch { }   // release the camera (and any held button)
             foreach (var s in _sets) { try { s.Dock.Close(); s.Island.Close(); s.MenuBar.Close(); } catch { } }
             _tracker?.Dispose();
             base.OnExit(e);
@@ -275,11 +285,11 @@ namespace OpenTaskbar
             }
         }
 
-        private static (bool spot, bool mission, bool clip)? _hotkeysFor;
+        private static (bool spot, bool mission, bool clip, bool hand)? _hotkeysFor;
 
         private static void ApplyHotkeys()
         {
-            var want = (AppSettings.Current.SpotlightEnabled, AppSettings.Current.MissionControlEnabled, AppSettings.Current.ClipboardHistory);
+            var want = (AppSettings.Current.SpotlightEnabled, AppSettings.Current.MissionControlEnabled, AppSettings.Current.ClipboardHistory, AppSettings.Current.HandHotkey);
             if (_hotkeysFor == want) return;
             _hotkeysFor = want;
             Hotkeys.UnregisterAll();
@@ -289,6 +299,8 @@ namespace OpenTaskbar
                 Log(new Exception("Ctrl+Alt+Up is already used by another app; Mission Control is available from the menu bar."));
             if (want.Item3 && !Hotkeys.Register(Hotkeys.Ctrl | Hotkeys.Alt, 0x56 /*V*/, () => ToastTarget?.OpenClipboard()))
                 Log(new Exception("Ctrl+Alt+V is already used by another app; the clipboard is available in the expanded island."));
+            if (want.Item4 && !Hotkeys.Register(Hotkeys.Ctrl | Hotkeys.Alt, 0x48 /*H*/, HandControl.HandControlService.Toggle))
+                Log(new Exception("Ctrl+Alt+H is already used by another app; hand control is available in Control Center."));
         }
 
         /// <summary>The accent colour is used by menus, sliders, highlights… across every window.</summary>

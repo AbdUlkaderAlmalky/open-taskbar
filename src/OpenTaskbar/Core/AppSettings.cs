@@ -153,6 +153,10 @@ namespace OpenTaskbar.Core
         public bool ControlCenterEnabled { get; set; } = true;
         /// <summary>Remember copied text / images / files (in memory only) for the island's clipboard page (Ctrl+Alt+V).</summary>
         public bool ClipboardHistory { get; set; } = true;
+        /// <summary>Ctrl+Alt+H turns hand control (webcam) on / off. It never starts by itself.</summary>
+        public bool HandHotkey { get; set; } = true;
+        /// <summary>How small a finger dip counts as a click (0.5 strict … 1.5 sensitive).</summary>
+        public double HandSensitivity { get; set; } = 1.0;
         /// <summary>Files parked on the island's shelf.</summary>
         public List<string> Shelf { get; set; } = new();
         public DockSettings Dock { get; set; } = new();

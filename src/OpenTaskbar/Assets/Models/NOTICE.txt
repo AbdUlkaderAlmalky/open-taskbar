@@ -1,0 +1,11 @@
+﻿Hand tracking models
+====================
+
+palm_detection_mediapipe_2023feb.onnx
+handpose_estimation_mediapipe_2023feb.onnx
+
+From the OpenCV Zoo (https://github.com/opencv/opencv_zoo), downloaded from
+https://huggingface.co/opencv/palm_detection_mediapipe and
+https://huggingface.co/opencv/handpose_estimation_mediapipe.
+Converted from Google MediaPipe models. Licensed under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0).
