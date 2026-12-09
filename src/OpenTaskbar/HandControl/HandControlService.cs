@@ -23,6 +23,7 @@ namespace OpenTaskbar.HandControl
 
         private static HandTracker _tracker;
         private static HandMouse _mouse;
+        private static TargetFinder _targets;
         private static Stopwatch _clock;
         private static HandIndicator _indicator;
         private static bool _starting, _lightTipShown;
@@ -38,7 +39,8 @@ namespace OpenTaskbar.HandControl
             if (On || _starting) return;
             _starting = true;
             var ui = Application.Current.Dispatcher;
-            _mouse = new HandMouse();
+            _targets = new TargetFinder();
+            _mouse = new HandMouse { Targets = _targets };
             _clock = Stopwatch.StartNew();
             _indicator ??= new HandIndicator();
             _mouse.Moved += (x, y, s, p) => ui.BeginInvoke(new Action(() => { if (On) _indicator.Show(x, y, s, p); }), DispatcherPriority.Render);
@@ -90,6 +92,8 @@ namespace OpenTaskbar.HandControl
             _tracker = null;
             _mouse?.Lost();
             _mouse = null;
+            _targets?.Dispose();
+            _targets = null;
             _indicator?.Hide();
         }
 

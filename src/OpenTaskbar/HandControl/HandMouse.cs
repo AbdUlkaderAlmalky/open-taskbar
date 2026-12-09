@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Windows;
 using OpenTaskbar.Core;
 
 namespace OpenTaskbar.HandControl
@@ -53,6 +54,10 @@ namespace OpenTaskbar.HandControl
 
         /// <summary>Pointer (screen px), state and how close the next click is (0..1), for the on-screen ring.</summary>
         public event Action<double, double, HandState, double> Moved;
+
+        /// <summary>Clickable targets near the pointer (aiming help); null = none.</summary>
+        public TargetFinder Targets { get; init; }
+        private double _speedPx;   // pointer speed on screen (px/s), smoothed
 
         /// <summary>Diagnostics: report what would be sent instead of moving / clicking the real mouse.</summary>
         public bool DryRun { get; init; }
@@ -130,11 +135,23 @@ namespace OpenTaskbar.HandControl
                     double gain = 0.38 + (3.0 - 0.38) * s * s * (3 - 2 * s);      // smoothstep: 0.38× … 3×
                     double baseGain = GetSystemMetrics(0) / 0.6;               // 1× = 60 % of the view crosses the main screen
                     gain *= 1 - 0.85 * approach;                                // fingers closing in on a click: slow right down
+                    // sticky targets: over a button / link the pointer slows down, so it is easy to stay on it
+                    var target = Magnet ? Targets?.Current : null;
+                    if (target is Rect over && Inside(over, _tx, _ty, 2)) gain *= 0.55;
                     bool hold = (_primary && !_dragging) || _secondary || Unsteady;   // deciding a click / weak tracking: don't drift
                     if (!hold && _engaged)
                     {
+                        double ox = _tx, oy = _ty;
                         _tx = Math.Clamp(_tx + ddx * baseGain * gain, vx, vx + vw - 1);
                         _ty = Math.Clamp(_ty + ddy * baseGain * gain * 1.15, vy, vy + vh - 1);   // arms move less up/down
+                        double v = Math.Sqrt((_tx - ox) * (_tx - ox) + (_ty - oy) * (_ty - oy)) / step;
+                        _speedPx = _speedPx * 0.7 + v * 0.3;
+                        // magnet: moving slowly next to a small target pulls the pointer gently onto it
+                        if (target is Rect r && !_dragging && _speedPx < 260 && TargetFinder.Distance(r, _tx, _ty) < 14)
+                        {
+                            var (gx, gy) = AimPoint(r, _tx, _ty);
+                            _tx += (gx - _tx) * 0.14; _ty += (gy - _ty) * 0.14;
+                        }
                     }
                 }
                 _lastHx = hx; _lastHy = hy; _relT = t;
@@ -150,6 +167,8 @@ namespace OpenTaskbar.HandControl
                 sx = _fx.Filter(vx + nx * (vw - 1), t); sy = _fy.Filter(vy + ny * (vh - 1), t);
                 handY = sy;
             }
+            // ask for the clickable target here while the pointer moves slowly enough for aiming to matter
+            Targets?.Query(_hasCursor ? _cursorX : sx, _hasCursor ? _cursorY : sy, Magnet && _engaged && _speedPx < 900);
             _trail.Enqueue((t, sx, sy));
             while (_trail.Count > 0 && t - _trail.Peek().t > 0.5) _trail.Dequeue();
 
@@ -233,6 +252,19 @@ namespace OpenTaskbar.HandControl
             Report(_hasCursor ? _cursorX : sx, _hasCursor ? _cursorY : sy, state, deciding ? 1 : progress);
         }
 
+        private static bool Magnet => AppSettings.Current.HandMagnet;
+
+        private static bool Inside(Rect r, double x, double y, double margin) =>
+            x >= r.Left - margin && x <= r.Right + margin && y >= r.Top - margin && y <= r.Bottom + margin;
+
+        /// <summary>Where to aim on a target: the centre of a small one, else the nearest point a little inside it.</summary>
+        private static (double x, double y) AimPoint(Rect r, double x, double y)
+        {
+            if (r.Width <= 72 && r.Height <= 72) return (r.Left + r.Width / 2, r.Top + r.Height / 2);
+            double ix = Math.Min(4, r.Width / 2), iy = Math.Min(4, r.Height / 2);
+            return (Math.Clamp(x, r.Left + ix, r.Right - ix), Math.Clamp(y, r.Top + iy, r.Bottom - iy));
+        }
+
         /// <summary>Finger curled into the palm: its tip is no farther from the wrist than its knuckle.</summary>
         private static bool Curled(HandFrame h, int tip, int knuckle) => h.Distance(tip, 0) < h.Distance(knuckle, 0) * 1.05;
 
@@ -241,6 +273,12 @@ namespace OpenTaskbar.HandControl
         {
             (double t, double x, double y) at = (t, _cursorX, _cursorY);
             foreach (var p in _trail) { if (p.t <= t - Rewind) at = p; else break; }
+            // a click that lands just outside a button (a near miss) goes onto it
+            if (Magnet && Targets?.Current is Rect r && !Inside(r, at.x, at.y, 0) && TargetFinder.Distance(r, at.x, at.y) <= 10)
+            {
+                var (gx, gy) = AimPoint(r, at.x, at.y);
+                at = (at.t, gx, gy);
+            }
             MoveTo(at.x, at.y);
             _lockX = _cursorX; _lockY = _cursorY;
             _tx = _cursorX; _ty = _cursorY;   // precise mode carries on from the rewound spot (no jump after the click)

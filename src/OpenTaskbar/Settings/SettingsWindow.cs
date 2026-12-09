@@ -190,6 +190,7 @@ namespace OpenTaskbar.Settings
                 Segment(L.T("handMode"), Enum<HandControl.HandClickMode>("hm"), () => A.HandClickMode, v => A.HandClickMode = v),
                 Segment(L.T("handPointer"), Enum<HandControl.HandPointerMode>("hp"), () => A.HandPointerMode, v => A.HandPointerMode = v),
                 Toggle(L.T("handRightClick"), () => A.HandRightClick, v => A.HandRightClick = v),
+                Toggle(L.T("handMagnet"), () => A.HandMagnet, v => A.HandMagnet = v),
                 Slider(L.T("handSensitivity"), 0.5, 1.5, () => A.HandSensitivity, v => A.HandSensitivity = Math.Round(v, 2), v => $"{v * 100:0}%")));
             p.Children.Add(Note(L.T("handHelp")));
             p.Children.Add(Group(null,

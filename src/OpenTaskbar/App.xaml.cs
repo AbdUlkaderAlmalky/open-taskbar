@@ -62,7 +62,22 @@ namespace OpenTaskbar
                 Shutdown();
                 return;
             }
-            if (e.Args.Length > 0 && e.Args[0] == "--handsim") { AppSettings.Load(); HandControl.HandTest.Simulate(this); return; }
+            if (e.Args.Length > 1 && e.Args[0] == "--targettest")
+            {
+                // diagnostics: which clickable target does aiming help find at these screen points?
+                AppSettings.Load();
+                var sb = new System.Text.StringBuilder();
+                foreach (var pt in e.Args.Skip(1))
+                {
+                    var xy = pt.Split(',');
+                    if (xy.Length != 2 || !double.TryParse(xy[0], out double x) || !double.TryParse(xy[1], out double y)) continue;
+                    var r = HandControl.TargetFinder.Find(x, y);
+                    sb.AppendLine(r is Rect rr ? $"{x},{y} -> target {rr.Left:0},{rr.Top:0} {rr.Width:0}x{rr.Height:0} (distance {HandControl.TargetFinder.Distance(rr, x, y):0})" : $"{x},{y} -> none");
+                }
+                try { File.WriteAllText(Path.Combine(AppSettings.Folder, "targettest.log"), sb.ToString()); } catch { }
+                Shutdown();
+                return;
+            }            if (e.Args.Length > 0 && e.Args[0] == "--handsim") { AppSettings.Load(); HandControl.HandTest.Simulate(this); return; }
             if (e.Args.Length > 0 && e.Args[0] == "--handtest")
             {
                 // diagnostics: run the hand tracker for a few seconds and log timings (no mouse, no images kept)
