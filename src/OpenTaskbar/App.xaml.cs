@@ -104,9 +104,11 @@ namespace OpenTaskbar
             AppDomain.CurrentDomain.ProcessExit += (s, ex) => TaskbarController.Restore();
 
             base.OnStartup(e);
+            _boot = System.Diagnostics.Stopwatch.StartNew();
             AppSettings.Load();
             try { Directory.CreateDirectory(AppSettings.Folder); File.WriteAllText(Path.Combine(AppSettings.Folder, "startup.log"), $"{DateTime.Now:u} settings loaded from: {AppSettings.LoadedFrom}\n"); } catch { }
-            TaskbarController.RecoverFromCrash();
+            // about to hide the taskbar again? then a crash marker is simply kept (no slow restore + re-hide)
+            TaskbarController.RecoverFromCrash(reapplying: AppSettings.Current.Dock.Enabled && AppSettings.Current.NativeTaskbar != NativeTaskbarMode.Keep);
 
             try { _ = CompositionHost.Compositor; }
             catch (Exception ex)
@@ -117,25 +119,45 @@ namespace OpenTaskbar
                 return;
             }
 
-            ClaudeUsageService.Instance.Start();
+            // what the first frame needs; the rest starts once the bars are on screen (see below)
             SystemMonitor.Instance.Start();
             MediaService.Instance.Start();
-            ClaudeActivityService.Instance.Start();
-            PrivacyService.Instance.Start();
             VolumeService.Instance.Start();
-            DownloadsService.Instance.Start();
-            UpdateService.Instance.Start();
-            ClipboardService.Instance.Start();
             TimeTheme.Start();
+            BootMark("services");
             SystemTray.Start();
+            BootMark("tray");
 
             _tracker = new WindowTracker();
+            BootMark("window tracker");
             _sharedTracker = _tracker;
             Appearance.Refresh();
             _lastAllDisplays = AppSettings.Current.AllDisplays;
             SyncScreens();
-            TaskbarController.Apply(AppSettings.Current.NativeTaskbar);
-            foreach (var s in ActiveSets) { s.Dock.RefreshAppBar(); s.MenuBar.RefreshAppBar(); }   // taskbar state change resets the work area
+            BootMark("screens");
+            // the taskbar switch runs in the background; re-reserve our space once Explorer has settled
+            TaskbarController.Apply(AppSettings.Current.NativeTaskbar, () =>
+            {
+                foreach (var s in ActiveSets) { s.Dock.RefreshAppBar(); s.MenuBar.RefreshAppBar(); }
+                BootMark("work area");
+            });
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                BootMark("background services begin");
+                ClaudeUsageService.Instance.Start();
+                ClaudeActivityService.Instance.Start();
+                PrivacyService.Instance.Start();
+                DownloadsService.Instance.Start();
+                UpdateService.Instance.Start();
+                ClipboardService.Instance.Start();
+                BootMark("background services");
+            }), DispatcherPriority.Background);
+            BootMark("windows");
+            // the bars stay above every app: re-checked every second and whenever another window comes forward
+            var zGuard = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (s, ev) => KeepOnTop(), Dispatcher);
+            zGuard.Start();
+            var zLater = new DispatcherTimer(TimeSpan.FromMilliseconds(350), DispatcherPriority.Background, (s, ev) => { ((DispatcherTimer)s).Stop(); KeepOnTop(); }, Dispatcher) { IsEnabled = false };
+            _tracker.ForegroundChanged += () => { KeepOnTop(); zLater.Stop(); zLater.Start(); };   // apps often raise themselves a moment after activating
             ApplyStartup();
 
             // follow monitors being connected / disconnected / rearranged
@@ -197,6 +219,22 @@ namespace OpenTaskbar
         }
 
         /// <summary>Creates, moves, hides or revives a screen set for every display.</summary>
+        private static System.Diagnostics.Stopwatch _boot;
+
+        private static void KeepOnTop()
+        {
+            foreach (var s in ActiveSets) { s.MenuBar.KeepOnTop(); s.Island.KeepOnTop(); s.Dock.KeepOnTop(); }
+        }
+
+        /// <summary>Startup timeline in startup.log (first launch only), to keep an eye on boot speed.</summary>
+        private static void BootMark(string what)
+        {
+            if (_boot == null || _boot.ElapsedMilliseconds > 30000) return;
+            try { File.AppendAllText(Path.Combine(AppSettings.Folder, "startup.log"), $"  {what}: {_boot.ElapsedMilliseconds} ms\n"); } catch { }
+        }
+
+        private static T Timed<T>(string what, Func<T> make) { var v = make(); BootMark(what); return v; }
+
         private static void SyncScreens()
         {
             var screens = Interop.Native.Screens();
@@ -212,15 +250,15 @@ namespace OpenTaskbar
                     set = new ScreenSet
                     {
                         Screen = sr,
-                        Dock = new DockWindow(_sharedTracker, sr),
-                        Island = new IslandWindow(sr),
-                        MenuBar = new MenuBar.MenuBarWindow(_sharedTracker, sr)
+                        Dock = Timed("dock ctor", () => new DockWindow(_sharedTracker, sr)),
+                        Island = Timed("island ctor", () => new IslandWindow(sr)),
+                        MenuBar = Timed("menubar ctor", () => new MenuBar.MenuBarWindow(_sharedTracker, sr))
                     };
                     set.Dock.Island = set.Island; set.Dock.MenuBar = set.MenuBar; set.MenuBar.Island = set.Island;
                     _sets.Add(set);
-                    set.Dock.Start();
-                    set.MenuBar.Start();
-                    set.Island.Start();
+                    set.Dock.Start(); BootMark("dock start");
+                    set.MenuBar.Start(); BootMark("menubar start");
+                    set.Island.Start(); BootMark("island start");
                     set.Island.RaiseAbove();
                 }
                 else
@@ -306,19 +344,80 @@ namespace OpenTaskbar
             Current.Dispatcher.BeginInvoke(new Action(() => OpenSettings(section)), DispatcherPriority.Background);
         }
 
+        private static string _startupApplied;
+        private const string StartupTask = "OpenTaskbar";
+
+        /// <summary>
+        /// Launch at sign-in through a Task Scheduler logon task: unlike the Run key (which Explorer
+        /// deliberately delays and starts at low priority) it starts right away, at normal priority, on
+        /// battery too. Falls back to the Run key if the task can't be created. Runs off the UI thread.
+        /// </summary>
         private static void ApplyStartup()
+        {
+            bool on = AppSettings.Current.StartWithWindows;
+            var exe = Environment.ProcessPath;
+            string key = on + "|" + exe;
+            if (key == _startupApplied) return;
+            _startupApplied = key;
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    bool task = on && CreateStartupTask(exe);
+                    if (!on) Schtasks($"/Delete /TN \"{StartupTask}\" /F");
+                    using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
+                    if (k == null) return;
+                    if (on && !task) k.SetValue("OpenTaskbar", $"\"{exe}\"");                     // fallback
+                    else if (k.GetValue("OpenTaskbar") != null) k.DeleteValue("OpenTaskbar");     // never both (a 2nd launch opens Settings)
+                }
+                catch (Exception ex) { Log(ex); }
+            }) { IsBackground = false };
+            t.Start();
+            if (Current is not App { _primary: true }) t.Join();   // --set-startup: finish before the helper exits
+        }
+
+        private static bool CreateStartupTask(string exe)
+        {
+            string user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+            string esc(string s) => System.Security.SecurityElement.Escape(s);
+            var xml = $@"<?xml version=""1.0"" encoding=""UTF-16""?>
+<Task version=""1.2"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">
+  <RegistrationInfo><Description>Starts OpenTaskbar when you sign in.</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{esc(user)}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id=""Author""><UserId>{esc(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>false</AllowHardTerminate>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>4</Priority>
+  </Settings>
+  <Actions Context=""Author""><Exec><Command>{esc(exe)}</Command></Exec></Actions>
+</Task>";
+            var file = Path.Combine(Path.GetTempPath(), "opentaskbar-startup.xml");
+            try
+            {
+                File.WriteAllText(file, xml, System.Text.Encoding.Unicode);
+                return Schtasks($"/Create /TN \"{StartupTask}\" /XML \"{file}\" /F") == 0;
+            }
+            finally { try { File.Delete(file); } catch { } }
+        }
+
+        private static int Schtasks(string args)
         {
             try
             {
-                using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
-                if (k == null) return;
-                var exe = Environment.ProcessPath;
-                if (AppSettings.Current.StartWithWindows) k.SetValue("OpenTaskbar", $"\"{exe}\"");
-                else if (k.GetValue("OpenTaskbar") != null) k.DeleteValue("OpenTaskbar");
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
+                {
+                    CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+                });
+                if (p == null) return -1;
+                p.WaitForExit(15000);
+                return p.HasExited ? p.ExitCode : -1;
             }
-            catch { }
+            catch { return -1; }
         }
-
         public static void Log(Exception ex)
         {
             if (ex == null) return;

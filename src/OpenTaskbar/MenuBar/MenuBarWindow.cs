@@ -509,6 +509,15 @@ namespace OpenTaskbar.MenuBar
 
         [DllImport("user32")] private static extern IntPtr GetWindow(IntPtr h, uint cmd);
 
+        /// <summary>Back on top if an app window ended up above the bar (the island then goes above the bar).</summary>
+        public void KeepOnTop()
+        {
+            if (!Active || !S.Enabled || !IsVisible || _fullscreen || _hwnd == IntPtr.Zero || _glass == null) return;
+            if (!ZOrder.IsCovered(_hwnd)) return;
+            ZOrder.Raise(_glass.Handle, _hwnd);
+            Island?.RaiseAbove();
+        }
+
         /// <summary>If anything re-ordered the topmost band so the bar covers the island, fix it.</summary>
         private void KeepIslandOnTop()
         {

@@ -123,6 +123,14 @@ namespace OpenTaskbar.Island
             Interop.Native.SetWindowPos(_hwnd, Interop.Native.HWND_TOPMOST, 0, 0, 0, 0, Interop.Native.SWP_NOACTIVATE | Interop.Native.SWP_NOMOVE | Interop.Native.SWP_NOSIZE);
         }
 
+        /// <summary>Back on top if an app window ended up above the island (see <see cref="Core.ZOrder"/>).</summary>
+        public void KeepOnTop()
+        {
+            if (!Active || !IsVisible || _fullscreenHidden || _hwnd == IntPtr.Zero || _glass == null) return;
+            var area = new Core.RectArea((int)(_pillRect.X * _dpi), (int)(_pillRect.Y * _dpi), (int)(_pillRect.Width * _dpi), (int)(_pillRect.Height * _dpi));
+            if (Core.ZOrder.IsCovered(_hwnd, area)) RaiseAbove();
+        }
+
         /// <summary>Opens the expanded island on a given page (0 overview, 1 apps, 2 Claude, 3 shelf).</summary>
         public void ShowPage(int page)
         {

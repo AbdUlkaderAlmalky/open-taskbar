@@ -804,6 +804,18 @@ namespace OpenTaskbar.Dock
         private IntPtr _fsWindow;
         private DateTime _fsCheckedAt;
 
+        /// <summary>
+        /// Back on top if an app window ended up above the dock; <paramref name="force"/> raises it anyway
+        /// (it is sliding into view over the app in front).
+        /// </summary>
+        public void KeepOnTop(bool force = false)
+        {
+            if (!Active || !S.Enabled || !IsVisible || _hwnd == IntPtr.Zero || _glass == null) return;
+            if (_wantHidden) return;   // slid away (auto-hide / full screen): nothing to show
+            var area = new RectArea((int)(_bgRect.X * _dpi), (int)((_bgRect.Y - 30) * _dpi), (int)(_bgRect.Width * _dpi), (int)((_bgRect.Height + 30) * _dpi));
+            if (force || ZOrder.IsCovered(_hwnd, area)) ZOrder.Raise(_glass.Handle, _hwnd);
+        }
+
         private void UpdateAutoHide()
         {
             if (!Active) return;
@@ -849,6 +861,7 @@ namespace OpenTaskbar.Dock
             {
                 _wantHidden = hidden;
                 _hide.Target = hidden ? 1 : 0;
+                if (!hidden) KeepOnTop(force: true);   // revealed over the app in front: it must come out on top
                 Dirty();
             }
         }

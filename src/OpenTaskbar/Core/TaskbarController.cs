@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -59,11 +59,11 @@ namespace OpenTaskbar.Core
         }
 
         /// <summary>Called at startup: undo anything a previous crashed instance left behind.</summary>
-        public static void RecoverFromCrash()
+        public static void RecoverFromCrash(bool reapplying = false)
         {
             try
             {
-                if (!File.Exists(MarkerFile)) return;
+                if (!File.Exists(MarkerFile) || reapplying) return;
                 int original = int.Parse(File.ReadAllText(MarkerFile).Trim());
                 SetState(original);
                 foreach (var t in AllTaskbars()) Native.ShowWindow(t, Native.SW_SHOWNA);
@@ -72,28 +72,40 @@ namespace OpenTaskbar.Core
             catch { }
         }
 
-        public static void Apply(NativeTaskbarMode mode)
+        /// <summary>
+        /// Puts the native taskbar into the wanted mode. Switching Explorer to auto-hide is slow (it
+        /// re-lays out every window, ~1 s), so it runs off the UI thread and is skipped when the
+        /// taskbar is already auto-hiding (e.g. every boot after the first); <paramref name="workAreaChanged"/>
+        /// runs on the UI thread once the work area has settled.
+        /// </summary>
+        public static void Apply(NativeTaskbarMode mode, Action workAreaChanged = null)
         {
             if (!AppSettings.Current.Dock.Enabled) mode = NativeTaskbarMode.Keep;
             if (mode == _applied) { if (mode == NativeTaskbarMode.Hide) HideAll(); return; }
-            Restore();
-            if (mode == NativeTaskbarMode.Keep) return;
+            if (mode == NativeTaskbarMode.Keep) { Restore(); workAreaChanged?.Invoke(); return; }
+            // remember the user's own taskbar state once; a marker left by an earlier run already holds it
+            // (and the taskbar is then still auto-hiding, which is exactly what we want — no restore + re-apply)
             try
             {
                 Directory.CreateDirectory(AppSettings.Folder);
-                File.WriteAllText(MarkerFile, GetState().ToString());
+                if (!File.Exists(MarkerFile)) File.WriteAllText(MarkerFile, GetState().ToString());
             }
             catch { }
-            SetState(ABS_AUTOHIDE);
             if (mode == NativeTaskbarMode.Hide)
             {
-                HideAll();
+                HideAll();   // instant: the old taskbar disappears right away
                 _enforce ??= new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.Background, (s, e) => HideAll(), Dispatcher.CurrentDispatcher);
                 _enforce.Start();
             }
+            else _enforce?.Stop();
             _applied = mode;
+            var ui = Dispatcher.CurrentDispatcher;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                if ((GetState() & ABS_AUTOHIDE) == 0) SetState(ABS_AUTOHIDE);
+                if (workAreaChanged != null) ui.BeginInvoke(workAreaChanged);
+            });
         }
-
         private static void HideAll()
         {
             foreach (var t in AllTaskbars())
