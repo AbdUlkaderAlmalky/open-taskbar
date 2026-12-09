@@ -137,6 +137,32 @@ namespace OpenTaskbar.Services
             try { var ctx = Guid.Empty; ep.GetMute(out bool m); ep.SetMute(!m, ref ctx); PollVolume(); } catch { }
         }
 
+        // ---------------------------------------------------------------- microphone (default capture device)
+        private IAudioEndpointVolume Mic()
+        {
+            try
+            {
+                var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                if (en.GetDefaultAudioEndpoint(1 /*eCapture*/, 0 /*eConsole*/, out var dev) != 0 || dev == null) return null;
+                var iid = typeof(IAudioEndpointVolume).GUID;
+                dev.Activate(ref iid, 23 /*CLSCTX_ALL*/, IntPtr.Zero, out object o);
+                return o as IAudioEndpointVolume;
+            }
+            catch { return null; }
+        }
+
+        public bool HasMic => Mic() != null;
+
+        public bool MicMuted
+        {
+            get { try { var m = Mic(); if (m == null) return true; m.GetMute(out bool muted); return muted; } catch { return true; } }
+        }
+
+        public void ToggleMic()
+        {
+            try { var m = Mic(); if (m == null) return; var ctx = Guid.Empty; m.GetMute(out bool muted); m.SetMute(!muted, ref ctx); } catch { }
+        }
+
         /// <summary>
         /// While a slider in the Control Center is being dragged the island shouldn't also pop up its HUD.
         /// </summary>

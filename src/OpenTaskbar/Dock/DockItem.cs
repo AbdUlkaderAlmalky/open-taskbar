@@ -9,7 +9,7 @@ using OpenTaskbar.Core;
 
 namespace OpenTaskbar.Dock
 {
-    public enum DockItemKind { Start, App, Separator, Settings, Clock, Stack }
+    public enum DockItemKind { Start, App, Separator, Settings, Clock, Stack, Trash }
 
     public sealed class DockItem
     {
@@ -43,6 +43,7 @@ namespace OpenTaskbar.Dock
         public Ellipse Dot;
         public TextBlock ClockTime, ClockDate;
         public IconOverlay Overlay;
+        public TrashIcon TrashView;
 
         public static string Normalize(string path) => string.IsNullOrEmpty(path) ? "" : path.Trim().ToLowerInvariant();
 

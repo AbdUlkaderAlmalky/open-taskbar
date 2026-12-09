@@ -12,6 +12,7 @@ namespace OpenTaskbar.Core
     public enum MotionStyle { Smooth, Bouncy, Snappy }
     public enum Indicator { None, Time, Claude, Cpu, Ram, Battery, Network, Date }
     public enum DockClockStyle { Analog, Calendar, Digital }
+    public enum MenuBarLogo { Apple, Windows }
 
     public sealed class GlassSettings
     {
@@ -46,6 +47,9 @@ namespace OpenTaskbar.Core
         public DockClockStyle ClockStyle { get; set; } = DockClockStyle.Analog;
         /// <summary>Unread badges and progress bars on app icons.</summary>
         public bool ShowBadges { get; set; } = true;
+        public bool ShowTrash { get; set; } = true;
+        /// <summary>Look revision the dock geometry / glass was last migrated to (see <see cref="AppSettings.MacDockLook"/>).</summary>
+        public int StyleVersion { get; set; }
         public bool ImportedPins { get; set; }
         public bool AddedDownloadsStack { get; set; }
         public bool WindowPreviews { get; set; } = true;
@@ -85,6 +89,8 @@ namespace OpenTaskbar.Core
     public sealed class MenuBarSettings
     {
         public bool Enabled { get; set; } = true;
+        /// <summary>The logo at the start of the bar (opens Start).</summary>
+        public MenuBarLogo Logo { get; set; } = MenuBarLogo.Apple;
         public double Height { get; set; } = 32;
         /// <summary>Island sits in the bar as a MacBook-style notch (flat top, rounded bottom).</summary>
         public bool NotchIsland { get; set; } = true;
@@ -178,6 +184,18 @@ namespace OpenTaskbar.Core
         /// <summary>Where the settings came from at startup (shown in Settings › About).</summary>
         public static string LoadedFrom { get; private set; } = "settings.json";
 
+        /// <summary>
+        /// The macOS Sonoma / Sequoia dock: 48 px icons, tight spacing, dark frosted glass without
+        /// gloss, an even light rim, ~19 px corners, floating just above the screen edge.
+        /// </summary>
+        public static void MacDockLook(DockSettings d)
+        {
+            d.IconSize = 48; d.Spacing = 6; d.Padding = 6; d.CornerRadius = 19; d.BottomMargin = 4;
+            d.Glass.Blur = true; d.Glass.Tint = "#1E1E20"; d.Glass.TintOpacity = 0.46; d.Glass.Gloss = 0;
+            d.Glass.Border = 0.26; d.Glass.Shadow = 0.32;
+            d.StyleVersion = 2;
+        }
+
         public static void Load()
         {
             try
@@ -197,6 +215,8 @@ namespace OpenTaskbar.Core
                 if (TryLoadShippedDefaults()) { Current.FirstRun = false; LoadedFrom = "defaults.json (settings.json was damaged)"; }
                 else Current = new AppSettings();
             }
+            // one-time look updates for existing settings
+            if (Current.Dock.StyleVersion < 2) MacDockLook(Current.Dock);
         }
 
         private static System.Windows.Threading.DispatcherTimer _saveTimer;

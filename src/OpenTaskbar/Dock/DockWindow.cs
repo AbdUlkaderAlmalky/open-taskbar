@@ -73,14 +73,15 @@ namespace OpenTaskbar.Dock
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
             RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
 
-            _tipText = new TextBlock { Foreground = Brushes.White, FontSize = 12.5, FontFamily = Theme.UiFont, FontWeight = FontWeights.Medium };
+            // macOS dock label: small, dark, softly rounded, hairline edge
+            _tipText = new TextBlock { Foreground = new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)), FontSize = 12, FontFamily = Theme.UiFont, FontWeight = FontWeights.Medium };
             _tip = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(0xD8, 0x26, 0x26, 0x28)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
-                BorderThickness = new Thickness(0.6),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10, 4, 10, 5),
+                Background = new SolidColorBrush(Color.FromArgb(0xEC, 0x2A, 0x2A, 0x2C)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(0.5),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(9, 3, 9, 4),
                 Child = _tipText,
                 IsHitTestVisible = false,
                 Opacity = 0,
@@ -95,10 +96,17 @@ namespace OpenTaskbar.Dock
             _stage.MouseLeave += (s, e) => { _mouseInside = false; _lastInside = DateTime.Now; _bg?.SetLight(null); Dirty(); };
             _stage.MouseRightButtonUp += (s, e) => { if (!e.Handled) ShowDockMenu(); };
             Drop += OnDrop;
-            DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
+            DragOver += (s, e) =>
+            {
+                bool files = e.Data.GetDataPresent(DataFormats.FileDrop);
+                SetTrashHighlight(files && TrashAt(e.GetPosition(_stage).X) != null);
+                e.Effects = files ? DragDropEffects.Link : DragDropEffects.None;
+                e.Handled = true;
+            };
+            DragLeave += (s, e) => SetTrashHighlight(false);
 
             _autoHideTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(110), DispatcherPriority.Normal, (s, e) => UpdateAutoHide(), Dispatcher);
-            _clockTimer = new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Background, (s, e) => UpdateClock(), Dispatcher);
+            _clockTimer = new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Background, (s, e) => { UpdateClock(); RefreshTrash(); }, Dispatcher);
 
             SourceInitialized += OnSourceInitialized;
             _tracker.Changed += SyncItems;
@@ -175,7 +183,11 @@ namespace OpenTaskbar.Dock
 
         private void ApplyMaterial()
         {
-            _bg?.SetMaterial(GlassSurface.MaterialFrom(S.Glass, 30));
+            if (_bg == null) return;
+            var m = GlassSurface.MaterialFrom(S.Glass, 30);
+            m.FlatBorder = true;   // macOS dock: an even light hairline all round…
+            m.Outline = 0.42;      // …and a thin dark line just outside it
+            _bg.SetMaterial(m);
         }
 
         /// <summary>Shows / hides this dock when its display is connected / disconnected.</summary>
@@ -312,12 +324,13 @@ namespace OpenTaskbar.Dock
                 }
             }
 
-            if (S.ShowSettingsButton || S.ShowClock || stacks.Count > 0)
+            if (S.ShowSettingsButton || S.ShowClock || S.ShowTrash || stacks.Count > 0)
             {
                 desired.Add(Get("::sep2", () => new DockItem { Kind = DockItemKind.Separator }));
                 desired.AddRange(stacks);
                 if (S.ShowSettingsButton) desired.Add(Get("::settings", () => new DockItem { Kind = DockItemKind.Settings, Name = L.T("settings") }));
                 if (S.ShowClock) desired.Add(Get("::clock:" + S.ClockStyle, () => new DockItem { Kind = DockItemKind.Clock, Name = DateTime.Now.ToLongDateString() }));
+                if (S.ShowTrash) desired.Add(Get("::trash", () => new DockItem { Kind = DockItemKind.Trash, Name = L.T("trash") }));
             }
 
             // assign windows + launch bounce landing
@@ -378,6 +391,9 @@ namespace OpenTaskbar.Dock
                 case DockItemKind.Settings: content = Theme.SettingsIcon(); break;
                 case DockItemKind.Separator:
                     content = new Rectangle { Fill = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), Width = 1, RadiusX = 0.5, RadiusY = 0.5 };
+                    break;
+                case DockItemKind.Trash:
+                    content = it.TrashView = new TrashIcon { Full = RecycleBin.Count > 0 };
                     break;
                 case DockItemKind.Clock when S.ClockStyle != DockClockStyle.Digital:
                     content = new LiveIcon(S.ClockStyle == DockClockStyle.Calendar ? LiveIconKind.Calendar : LiveIconKind.Clock);
@@ -465,7 +481,7 @@ namespace OpenTaskbar.Dock
             foreach (var it in _items.Where(i => i.Kind == DockItemKind.App))
             {
                 bool active = it.Windows.Any(w => w.Handle == fg);
-                it.DotOpacity.Target = !S.ShowIndicators || !it.Running ? 0 : active ? 1 : 0.55;
+                it.DotOpacity.Target = !S.ShowIndicators || !it.Running ? 0 : active ? 1 : 0.78;
                 if (it.Dot != null) it.Dot.Tag = active;
             }
             Dirty();
@@ -600,6 +616,9 @@ namespace OpenTaskbar.Dock
                 case DockItemKind.Stack:
                     ToggleStack(it);
                     return;
+                case DockItemKind.Trash:
+                    RecycleBin.Open();
+                    return;
             }
             _preview?.BeginClose();
             if (!it.Running) { Launch(it); return; }
@@ -636,11 +655,26 @@ namespace OpenTaskbar.Dock
             if (it != null && it.BounceStart < 0) it.StartBounce(2, 0.75);
         }
 
+        private DockItem TrashAt(double x) => _items.FirstOrDefault(i => i.Kind == DockItemKind.Trash && !i.Removing && x >= i.X - 4 && x <= i.X + i.Width + 4);
+
+        private void SetTrashHighlight(bool on)
+        {
+            foreach (var t in _items.Where(i => i.TrashView != null)) t.TrashView.Highlight = on;
+        }
+
+        private void RefreshTrash()
+        {
+            bool full = RecycleBin.Count > 0;
+            foreach (var t in _items.Where(i => i.TrashView != null)) t.TrashView.Full = full;
+        }
+
         private void OnDrop(object sender, DragEventArgs e)
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
             var files = (string[])e.Data.GetData(DataFormats.FileDrop);
             double x = e.GetPosition(_stage).X;
+            SetTrashHighlight(false);
+            if (TrashAt(x) != null) { RecycleBin.Recycle(files); RefreshTrash(); e.Handled = true; return; }
             var pinnedItems = _items.Where(i => i.Kind == DockItemKind.App && i.Pinned).ToList();
             int insert = pinnedItems.Count(i => i.X + i.Width / 2 < x);
             foreach (var f in files)
@@ -676,6 +710,14 @@ namespace OpenTaskbar.Dock
                     m.Items.Add(new Separator());
                     m.Items.Add(Theme.MenuItem(it.Windows.Count > 1 ? L.T("closeAll") : L.T("close"), () => { foreach (var w in it.Windows) WindowTracker.Close(w.Handle); }, ""));
                 }
+            }
+            else if (it.Kind == DockItemKind.Trash)
+            {
+                m.Items.Add(Theme.MenuHeader(L.T("trash")));
+                m.Items.Add(Theme.MenuItem(L.T("open"), RecycleBin.Open, ""));
+                var empty = Theme.MenuItem(L.T("emptyTrash"), () => { RecycleBin.Empty(_hwnd); RefreshTrash(); }, "");
+                empty.IsEnabled = RecycleBin.Count > 0;
+                m.Items.Add(empty);
             }
             else if (it.Kind == DockItemKind.Stack)
             {
@@ -1048,7 +1090,7 @@ namespace OpenTaskbar.Dock
                 bx += w; first = false;
 
                 double target = 1;
-                if (it.Kind is DockItemKind.App or DockItemKind.Start or DockItemKind.Settings or DockItemKind.Stack || it.Kind == DockItemKind.Clock && it.ClockTime == null)
+                if (it.Kind is DockItemKind.App or DockItemKind.Start or DockItemKind.Settings or DockItemKind.Stack or DockItemKind.Trash || it.Kind == DockItemKind.Clock && it.ClockTime == null)
                 {
                     if (S.Magnification && _mouseX >= 0)
                     {
@@ -1110,9 +1152,9 @@ namespace OpenTaskbar.Dock
                 switch (it.Kind)
                 {
                     case DockItemKind.Separator:
-                        v.Width = Math.Max(0, it.Width); v.Height = S0 * 0.62;
-                        Canvas.SetLeft(v, x); Canvas.SetTop(v, baseline - S0 * 0.81);
-                        if (v is Grid g && g.Children[0] is Rectangle r) r.Height = S0 * 0.62;
+                        v.Width = Math.Max(0, it.Width); v.Height = S0 * 0.74;
+                        Canvas.SetLeft(v, x); Canvas.SetTop(v, baseline - S0 * 0.87);
+                        if (v is Grid g && g.Children[0] is Rectangle r) r.Height = S0 * 0.74;
                         v.Opacity = a;
                         break;
                     case DockItemKind.Clock when it.ClockTime != null:
@@ -1135,7 +1177,7 @@ namespace OpenTaskbar.Dock
                 if (it.Dot != null)
                 {
                     bool active = it.Dot.Tag is true;
-                    double dw = active ? 5 : 4;
+                    double dw = 4;   // macOS: every running app gets the same small dot
                     it.Dot.Width = it.Dot.Height = dw;
                     Canvas.SetLeft(it.Dot, x + it.Width / 2 - dw / 2 + drag);
                     Canvas.SetTop(it.Dot, bgBottom - P * 0.5 - dw / 2 + 0.5);

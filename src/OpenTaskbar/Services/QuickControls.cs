@@ -52,9 +52,46 @@ namespace OpenTaskbar.Services
             Raise();
         }
 
+        // ---------------------------------------------------------------- mobile hotspot
+        public bool HotspotOn { get; private set; }
+
+        private static Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager Tether()
+        {
+            try
+            {
+                var p = NetworkInformation.GetInternetConnectionProfile();
+                if (p == null) return null;
+                if (Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager.GetTetheringCapabilityFromConnectionProfile(p)
+                    != Windows.Networking.NetworkOperators.TetheringCapability.Enabled) return null;
+                return Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager.CreateFromConnectionProfile(p);
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Turns the mobile hotspot on / off; if Windows won't let us, opens its settings page.</summary>
+        public async void ToggleHotspot()
+        {
+            var t = Tether();
+            if (t == null) { OpenSettings("ms-settings:network-mobilehotspot"); return; }
+            try
+            {
+                var r = t.TetheringOperationalState == Windows.Networking.NetworkOperators.TetheringOperationalState.On
+                    ? await t.StopTetheringAsync() : await t.StartTetheringAsync();
+                if (r.Status != Windows.Networking.NetworkOperators.TetheringOperationStatus.Success) OpenSettings("ms-settings:network-mobilehotspot");
+            }
+            catch { OpenSettings("ms-settings:network-mobilehotspot"); }
+            Raise();
+        }
+
+        private static void OpenSettings(string uri)
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+        }
+
         private void Raise()
         {
             NetworkName = ReadNetworkName();
+            try { HotspotOn = Tether()?.TetheringOperationalState == Windows.Networking.NetworkOperators.TetheringOperationalState.On; } catch { HotspotOn = false; }
             _ui?.BeginInvoke(new Action(() => Changed?.Invoke()));
         }
 

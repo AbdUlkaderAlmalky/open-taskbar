@@ -107,15 +107,21 @@ namespace OpenTaskbar.MenuBar
             _root.FlowDirection = L.Flow;
             Foreground = Appearance.FgBrush;
 
-            // Windows logo (the "Apple menu")
-            var logo = new Grid { Width = 13, Height = 13 };
-            for (int i = 0; i < 4; i++)
-                logo.Children.Add(new System.Windows.Shapes.Rectangle
-                {
-                    Width = 6, Height = 6, Fill = Appearance.FgBrush, RadiusX = 0.8, RadiusY = 0.8,
-                    HorizontalAlignment = i % 2 == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-                    VerticalAlignment = i < 2 ? VerticalAlignment.Top : VerticalAlignment.Bottom
-                });
+            // the "Apple menu" logo (or the Windows logo)
+            FrameworkElement logo;
+            if (S.Logo == MenuBarLogo.Apple) logo = Theme.AppleLogo(Appearance.FgBrush, 16);
+            else
+            {
+                var win = new Grid { Width = 13, Height = 13 };
+                for (int i = 0; i < 4; i++)
+                    win.Children.Add(new System.Windows.Shapes.Rectangle
+                    {
+                        Width = 6, Height = 6, Fill = Appearance.FgBrush, RadiusX = 0.8, RadiusY = 0.8,
+                        HorizontalAlignment = i % 2 == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+                        VerticalAlignment = i < 2 ? VerticalAlignment.Top : VerticalAlignment.Bottom
+                    });
+                logo = win;
+            }
             _lead.Children.Add(Item(logo, () => Native.SendKeys(0x5B), L.T("start")));
 
             _appName = new TextBlock { FontSize = 13.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };

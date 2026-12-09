@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -48,6 +48,30 @@ namespace OpenTaskbar.Core
             });
             return new Viewbox { Child = g, Stretch = Stretch.Uniform };
         }
+
+        private static Geometry _apple;
+
+        /// <summary>The apple silhouette for the menu bar (vector, any size).</summary>
+        public static Geometry AppleGeometry()
+        {
+            if (_apple != null) return _apple;
+            var body = Geometry.Parse("M 50,33 C 57,33 63,27 74,27 C 84,27 92,33 97,41 C 104,52 103,71 95,86 C 89,98 81,109 71,109 C 63,109 60,105 50,105 C 40,105 37,109 29,109 C 19,109 11,98 5,86 C -3,70 -2,51 7,40 C 13,32 21,27 30,27 C 39,27 44,33 50,33 Z");
+            var bite = new EllipseGeometry(new Point(107, 53), 19, 19);
+            var g = new GeometryGroup();
+            g.Children.Add(new CombinedGeometry(GeometryCombineMode.Exclude, body, bite));
+            g.Children.Add(Geometry.Parse("M 51,24 C 50,12 58,3 70,1 C 71,13 63,22 51,24 Z"));
+            g.Freeze();
+            return _apple = g;
+        }
+
+        public static FrameworkElement AppleLogo(Brush fill, double height) => new Viewbox
+        {
+            Height = height,
+            Stretch = Stretch.Uniform,
+            Child = new System.Windows.Shapes.Path { Data = AppleGeometry(), Fill = fill },
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, -1, 0, 1)   // optical centring: the leaf makes it look low
+        };
 
         public static FrameworkElement StartIcon()
         {

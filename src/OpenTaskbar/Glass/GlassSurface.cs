@@ -246,10 +246,25 @@ namespace OpenTaskbar.Glass
             Bind(_rimBrush, "EllipseCenter", "p.C");
             Bind(_rimBrush, "EllipseRadius", "p.RR");
 
+            // dark hairline just outside the glass (separates it from light backgrounds, like macOS)
+            _outlineVisual = c.CreateShapeVisual();
+            _outlineVisual.RelativeSizeAdjustment = Vector2.One;
+            _outlineGeo = c.CreateRoundedRectangleGeometry();
+            _outlineShape = c.CreateSpriteShape(_outlineGeo);
+            _outlineShape.StrokeBrush = _outlineBrush = c.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
+            _outlineShape.StrokeThickness = 1f;
+            _outlineVisual.Shapes.Add(_outlineShape);
+            _outlineVisual.IsVisible = false;
+
+            Root.Children.InsertAtTop(_outlineVisual);
             Root.Children.InsertAtTop(_borderVisual);
             Root.Children.InsertAtTop(_rimVisual);
         }
 
+        private readonly ShapeVisual _outlineVisual;
+        private readonly CompositionRoundedRectangleGeometry _outlineGeo;
+        private readonly CompositionSpriteShape _outlineShape;
+        private readonly CompositionColorBrush _outlineBrush;
         private readonly SpriteVisual _light;
         private readonly ShapeVisual _rimVisual;
         private readonly CompositionSpriteShape _rimShape;
@@ -354,6 +369,9 @@ namespace OpenTaskbar.Glass
             _borderGeo.Offset = new Vector2(0.5f, 0.5f);
             _borderGeo.Size = new Vector2(w - 1, h - 1);
             _borderGeo.CornerRadius = new Vector2(Math.Max(0, radius - 0.5f), Math.Max(0, radius - 0.5f));
+            _outlineGeo.Offset = new Vector2(-0.5f, -0.5f);
+            _outlineGeo.Size = new Vector2(w + 1, h + 1);
+            _outlineGeo.CornerRadius = new Vector2(radius + 0.5f, radius + 0.5f);
         }
 
         public float Opacity { get => Root.Opacity; set { if (Root.Opacity != value) Root.Opacity = value; } }
@@ -369,7 +387,9 @@ namespace OpenTaskbar.Glass
             _tintBrush.Color = Color.FromArgb(tintA, m.Tint.R, m.Tint.G, m.Tint.B);
             _glossTop.Color = Color.FromArgb((byte)(m.Gloss * 255), 255, 255, 255);
             _borderTop.Color = Color.FromArgb((byte)(m.Border * 255), 255, 255, 255);
-            _borderBottom.Color = Color.FromArgb((byte)(m.Border * 0.3 * 255), 255, 255, 255);
+            _borderBottom.Color = Color.FromArgb((byte)(m.Border * (m.FlatBorder ? 0.72 : 0.3) * 255), 255, 255, 255);
+            _outlineBrush.Color = Color.FromArgb((byte)Math.Clamp(m.Outline * 255, 0, 255), 0, 0, 0);
+            _outlineVisual.IsVisible = m.Outline > 0.001;
             _borderVisual.IsVisible = m.Border > 0.001;
             _shadow.Opacity = (float)m.Shadow;
             _shadow.BlurRadius = (float)m.ShadowRadius;
@@ -383,5 +403,9 @@ namespace OpenTaskbar.Glass
         public bool Blur;
         public System.Windows.Media.Color Tint;
         public double TintOpacity, Gloss, Border, Shadow, ShadowRadius;
+        /// <summary>Even rim (macOS dock) instead of light-from-above.</summary>
+        public bool FlatBorder;
+        /// <summary>Opacity of a dark hairline just outside the shape (0 = none).</summary>
+        public double Outline;
     }
 }

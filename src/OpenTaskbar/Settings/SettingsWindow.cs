@@ -227,8 +227,12 @@ namespace OpenTaskbar.Settings
                 Toggle(L.T("settingsBtn"), () => d.ShowSettingsButton, v => d.ShowSettingsButton = v),
                 Toggle(L.T("clock"), () => d.ShowClock, v => d.ShowClock = v),
                 Segment(L.T("clockStyle"), Enum<DockClockStyle>("cs"), () => d.ClockStyle, v => d.ClockStyle = v),
-                Toggle(L.T("showBadges"), () => d.ShowBadges, v => d.ShowBadges = v)));
+                Toggle(L.T("showBadges"), () => d.ShowBadges, v => d.ShowBadges = v),
+                Toggle(L.T("trash"), () => d.ShowTrash, v => d.ShowTrash = v)));
             p.Children.Add(GlassGroup(d.Glass));
+            var mac = new Button { Content = L.T("macLook"), Style = (Style)FindResource("PillButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 16) };
+            mac.Click += (s, e) => { AppSettings.MacDockLook(d); AppSettings.Commit(); Navigate("dock"); };
+            p.Children.Add(mac);
             p.Children.Add(Note(L.T("dropHint")));
             p.Children.Add(Note(L.T("stacksHint")));
             return p;
@@ -241,6 +245,7 @@ namespace OpenTaskbar.Settings
             p.Children.Add(Group(null,
                 Toggle(L.T("enableMenubar"), () => m.Enabled, v => m.Enabled = v),
                 Toggle(L.T("notchIsland"), () => m.NotchIsland, v => m.NotchIsland = v),
+                Segment(L.T("menuLogo"), Enum<MenuBarLogo>("lg"), () => m.Logo, v => m.Logo = v),
                 Slider(L.T("menubarHeight"), 26, 44, () => m.Height, v => m.Height = Math.Round(v), v => $"{v:0}")));
             p.Children.Add(Group(null,
                 Toggle(L.T("mbApp"), () => m.ShowAppName, v => m.ShowAppName = v),
