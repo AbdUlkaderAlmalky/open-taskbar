@@ -8,7 +8,7 @@ namespace OpenTaskbar.HandControl
     public enum HandClickMode { Pinch, Dip }
     /// <summary>Precise: moves like a mouse with acceleration (slow hand = fine steps). Direct: the camera view maps onto the screen.</summary>
     public enum HandPointerMode { Precise, Direct }
-    public enum HandState { None, Pointing, Pressing, Dragging, Scrolling, Paused }
+    public enum HandState { None, Pointing, Pressing, Dragging, Scrolling, Paused, Warning }
 
     /// <summary>
     /// Turns hand landmarks into the mouse. Two triggers drive one state machine:
@@ -37,6 +37,12 @@ namespace OpenTaskbar.HandControl
         private readonly OneEuro _hx = new(1.0, 4.0), _hy = new(1.0, 4.0);
         private double _lastHx, _lastHy, _relT = -1, _tx, _ty;
         private bool _hasTarget;
+        // calibration from your own hand and camera: hand size (distance from the camera) and tremor
+        private double _palmView = -1;                     // palm length as a fraction of the view width (smoothed)
+        private double _noise = 0.0012;                    // frame-to-frame tremor of a still hand (view units)
+        private double _rawHx = -1, _rawHy = -1, _anchorHx = -1, _anchorHy = -1;
+        /// <summary>The hand is at the edge of the camera view or tracked with low confidence.</summary>
+        public bool Unsteady { get; private set; }
         private readonly Queue<(double t, double x, double y)> _trail = new();
         private bool _engaged, _primary, _secondary, _dragging, _scrolling, _secondaryArmed;
         private double _primaryAt, _secondaryAt, _pointingSince = -1, _fistSince = -1, _lockUntil = -1;
@@ -63,30 +69,68 @@ namespace OpenTaskbar.HandControl
             if (palm < 8) return;
 
             // ---------------------------------------------------------------- pointer target
-            // pinch: the knuckles (they hardly move while the fingers pinch); dip: between knuckle and tip
+            // pinch: the centre of the palm — the average of the wrist and four knuckles hardly moves while
+            // the fingers pinch, and averaging five points cancels much of the tracking jitter;
+            // dip: between knuckle and tip
             double px, py;
-            if (Mode == HandClickMode.Pinch) { px = (h.X[5] + h.X[9]) / 2; py = (h.Y[5] + h.Y[9]) / 2; }
+            if (Mode == HandClickMode.Pinch)
+            {
+                px = (h.X[0] + h.X[5] + h.X[9] + h.X[13] + h.X[17]) / 5;
+                py = (h.Y[0] + h.Y[5] + h.Y[9] + h.Y[13] + h.Y[17]) / 5;
+            }
             else { px = h.X[5] + (h.X[8] - h.X[5]) * 0.35; py = h.Y[5] + (h.Y[8] - h.Y[5]) * 0.35; }
             int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+            // weak tracking (low confidence, or the hand at the edge of the view where it gets cut off):
+            // hold the pointer instead of letting it jump
+            double ex = px / h.Width, ey = py / h.Height;
+            Unsteady = h.Score < 0.7 || ex < 0.05 || ex > 0.95 || ey < 0.05 || ey > 0.95;
+            // how close the fingers are to a pinch (0 far … 1 touching) — the pointer slows as a click approaches
+            double approach = 0;
+            if (Mode == HandClickMode.Pinch)
+            {
+                double near = Math.Min(h.Distance3(4, 8), h.Distance3(4, 12)) / palm;
+                approach = Math.Clamp((0.75 - near) / (0.75 - 0.32), 0, 1);
+            }
             double sx, sy, handY;   // handY: the hand's own height on screen scale (scrolling uses it in both modes)
             if (AppSettings.Current.HandPointerMode == HandPointerMode.Precise)
             {
                 // like a mouse: the hand's movement (not its position) moves the pointer, with acceleration —
                 // slow movements give fine, precise steps, quick ones cross the screen
                 double hx = 1 - px / h.Width, hy = py / h.Height;          // mirrored, 0..1 of the camera view
+                // tremor of a still hand, measured continuously: it sets the smoothing and the dead zone
+                if (_rawHx >= 0)
+                {
+                    double jump = Math.Sqrt((hx - _rawHx) * (hx - _rawHx) + (hy - _rawHy) * (hy - _rawHy));
+                    if (jump < 0.01) _noise = _noise * 0.97 + jump * 0.03;   // only "still" frames count
+                }
+                _rawHx = hx; _rawHy = hy;
+                double cutoff = Math.Clamp(1.4 - _noise * 350, 0.45, 1.4);    // shakier camera → smoother filter
+                _hx.MinCutoff = _hy.MinCutoff = cutoff;
                 hx = _hx.Filter(hx, t); hy = _hy.Filter(hy, t);           // steady the landmarks first
+                // dead zone: tremor smaller than ~2× the measured noise leaves the pointer exactly where it is
+                double radius = Math.Clamp(_noise * 2.0, 0.0004, 0.005);
+                if (_anchorHx < 0) { _anchorHx = hx; _anchorHy = hy; }
+                double off = Math.Sqrt((hx - _anchorHx) * (hx - _anchorHx) + (hy - _anchorHy) * (hy - _anchorHy));
+                if (off > radius) { double k = (off - radius) / off; _anchorHx += (hx - _anchorHx) * k; _anchorHy += (hy - _anchorHy) * k; }
+                hx = _anchorHx; hy = _anchorHy;
+                // the same physical movement gives the same pointer movement whether you sit near or far:
+                // measure it in "palms" rather than in camera pixels
+                double palmView = palm / h.Width;
+                _palmView = _palmView < 0 ? palmView : _palmView * 0.92 + palmView * 0.08;
+                double scale = 0.16 / Math.Clamp(_palmView, 0.05, 0.4);   // 0.16 ≈ palm at arm's length
                 if (_relT < 0 || !_hasTarget)
                 {
                     if (!_hasTarget) { GetCursorPos(out var c); _tx = c.X; _ty = c.Y; _hasTarget = true; }
                 }
                 else
                 {
-                    double ddx = hx - _lastHx, ddy = hy - _lastHy, step = Math.Max(1e-3, t - _relT);
+                    double ddx = (hx - _lastHx) * scale, ddy = (hy - _lastHy) * scale, step = Math.Max(1e-3, t - _relT);
                     double speed = Math.Sqrt(ddx * ddx + ddy * ddy) / step;     // view widths per second
                     double s = Math.Clamp((speed - 0.05) / (0.9 - 0.05), 0, 1);
                     double gain = 0.38 + (3.0 - 0.38) * s * s * (3 - 2 * s);      // smoothstep: 0.38× … 3×
                     double baseGain = GetSystemMetrics(0) / 0.6;               // 1× = 60 % of the view crosses the main screen
-                    bool hold = (_primary && !_dragging) || _secondary;        // a click is being decided: don't drift
+                    gain *= 1 - 0.85 * approach;                                // fingers closing in on a click: slow right down
+                    bool hold = (_primary && !_dragging) || _secondary || Unsteady;   // deciding a click / weak tracking: don't drift
                     if (!hold && _engaged)
                     {
                         _tx = Math.Clamp(_tx + ddx * baseGain * gain, vx, vx + vw - 1);
@@ -152,6 +196,8 @@ namespace OpenTaskbar.HandControl
             if (!AppSettings.Current.HandRightClick) secondaryOn = false;
 
             // primary: tap = click, hold = drag
+            if (Unsteady && !_primary) primaryOn = false;
+            if (Unsteady && !_secondary) secondaryOn = false;
             if (!_primary && primaryOn && !_secondary) { _primary = true; _primaryAt = t; FreezeAtRewind(t); }
             else if (_primary && !primaryOn)
             {
@@ -183,7 +229,7 @@ namespace OpenTaskbar.HandControl
             bool deciding = (_primary && !_dragging) || _secondary;
             if (t < _lockUntil && !_primary && Math.Abs(sx - _lockX) + Math.Abs(sy - _lockY) > 30) _lockUntil = -1;   // clearly moving on
             if (!deciding && t >= _lockUntil) MoveTo(sx, sy);
-            var state = _dragging ? HandState.Dragging : _scrolling ? HandState.Scrolling : deciding ? HandState.Pressing : HandState.Pointing;
+            var state = _dragging ? HandState.Dragging : _scrolling ? HandState.Scrolling : deciding ? HandState.Pressing : Unsteady ? HandState.Warning : HandState.Pointing;
             Report(_hasCursor ? _cursorX : sx, _hasCursor ? _cursorY : sy, state, deciding ? 1 : progress);
         }
 
@@ -227,6 +273,7 @@ namespace OpenTaskbar.HandControl
             _indexBase = _middleBase = Extended;
             _fx.Reset(); _fy.Reset(); _hx.Reset(); _hy.Reset();
             _relT = -1; _hasTarget = false;   // re-start from wherever the pointer is next time
+            _rawHx = _rawHy = _anchorHx = _anchorHy = -1; _palmView = -1;
             _trail.Clear();
             Moved?.Invoke(_cursorX, _cursorY, HandState.None, 0);
         }
@@ -270,10 +317,11 @@ namespace OpenTaskbar.HandControl
     /// <summary>One-Euro filter: steady when the hand is still, responsive when it moves fast.</summary>
     internal sealed class OneEuro
     {
-        private readonly double _minCutoff, _beta;
+        private readonly double _beta;
         private double _x, _dx, _t = -1;
+        public double MinCutoff { get; set; }
 
-        public OneEuro(double minCutoff, double beta) { _minCutoff = minCutoff; _beta = beta; }
+        public OneEuro(double minCutoff, double beta) { MinCutoff = minCutoff; _beta = beta; }
 
         public void Reset() => _t = -1;
 
@@ -284,7 +332,7 @@ namespace OpenTaskbar.HandControl
             _t = t;
             double dx = (x - _x) / dt;
             _dx += Alpha(1.0, dt) * (dx - _dx);
-            double cutoff = _minCutoff + _beta * Math.Abs(_dx);
+            double cutoff = MinCutoff + _beta * Math.Abs(_dx);
             _x += Alpha(cutoff, dt) * (x - _x);
             return _x;
         }

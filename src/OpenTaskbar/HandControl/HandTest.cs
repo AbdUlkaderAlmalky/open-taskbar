@@ -88,6 +88,46 @@ namespace OpenTaskbar.HandControl
             log.AppendLine($"precision: hand moves 2 % of the camera view → slowly: {slow:0} px, quickly: {fast:0} px");
             double big = Travel(0.25, 0.35);
             log.AppendLine($"           hand moves 25 % of the view quickly → {big:0} px");
+
+            // tremor: a still hand with ±2 px of tracking noise for 3 s — how far does the pointer wander?
+            {
+                var rnd = new Random(7);
+                double path = 0, px0 = double.NaN, py0 = double.NaN;
+                Action<double, double, HandState, double> probe = (x, y, s, p) => { if (!double.IsNaN(px0)) path += Math.Abs(x - px0) + Math.Abs(y - py0); px0 = x; py0 = y; };
+                Run("point", 0.6, 1.45, 0.95);
+                mouse.Moved += probe;
+                for (int i = 0; i < 90; i++)
+                {
+                    now += 1 / 30.0;
+                    var h = Hand(1.45, 0.95, 0, 1, 0);
+                    for (int k = 0; k < 21; k++) { h.X[k] += (float)(rnd.NextDouble() * 4 - 2); h.Y[k] += (float)(rnd.NextDouble() * 4 - 2); }
+                    mouse.Update(h, now);
+                }
+                mouse.Moved -= probe;
+                mouse.Update(null, now);
+                log.AppendLine($"tremor: still hand with ±2 px camera noise for 3 s → pointer wandered {path:0} px in total");
+            }
+
+            // distance: the same physical movement from twice as far (hand half the size, moving half as many pixels)
+            double Far(double viewFraction, double seconds)
+            {
+                Run("point", 0.5, 1.45, 0.95);
+                double start = lastX;
+                int n = (int)Math.Round(seconds * 30);
+                HandFrame Small(double shift)
+                {
+                    var h = Hand(1.45, 0.95, 0, 1, 0);
+                    for (int k = 0; k < 21; k++) { h.X[k] = (float)(320 + (h.X[k] - 320) * 0.5 + shift); h.Y[k] = (float)(300 + (h.Y[k] - 300) * 0.5); h.Z[k] *= 0.5f; }
+                    return h;
+                }
+                for (int i = 0; i < n; i++) { now += 1 / 30.0; mouse.Update(Small(-viewFraction * 640 * (i + 1) / n), now); }
+                for (int i = 0; i < 10; i++) { now += 1 / 30.0; mouse.Update(Small(-viewFraction * 640), now); }
+                double moved = lastX - start;
+                mouse.Update(null, now);
+                return moved;
+            }
+            double near = Travel(0.06, 1.0), far = Far(0.03, 1.0);
+            log.AppendLine($"distance: same arm movement near the camera → {near:0} px, twice as far → {far:0} px");
             try { File.WriteAllText(Path.Combine(AppSettings.Folder, "handsim.log"), log.ToString()); } catch { }
             app.Shutdown();
         }
@@ -120,11 +160,13 @@ namespace OpenTaskbar.HandControl
             bool ok = await tracker.StartAsync();
             log.AppendLine($"start: {(ok ? "ok" : "FAILED " + failure)} in {start.ElapsedMilliseconds} ms, inference on {(HandTracker.OnGpu ? "GPU" : "CPU")}");
             if (ok) await Task.Delay(8000);
+            double avg = tracker.AverageMs, fps = tracker.FrameRate, light = tracker.Brightness;
             tracker.Dispose();
             lock (gate)
             {
                 log.AppendLine($"frames processed: {frames}  ({(frames > 1 ? 1000.0 / (sumGap / (frames - 1)) : 0):0.0} per second)");
                 log.AppendLine($"frames with a hand: {hands}");
+                log.AppendLine($"processing per frame: {avg:0.0} ms   camera: {fps:0} fps   brightness: {light:0}/255");
             }
             try { File.WriteAllText(Path.Combine(AppSettings.Folder, "handtest.log"), log.ToString()); } catch { }
             app.Shutdown();

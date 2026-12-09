@@ -225,6 +225,8 @@ namespace OpenTaskbar.Core
             ["hand.on"] = ("التحكم باليد يعمل", "Hand control is on"),
             ["hand.onSub"] = ("ارفع يدك أمام الكاميرا · Ctrl+Alt+H للإيقاف", "Raise your hand to the camera · Ctrl+Alt+H to stop"),
             ["hand.off"] = ("أُوقف التحكم باليد", "Hand control is off"),
+            ["hand.dim"] = ("الإضاءة ضعيفة", "The room is dim"),
+            ["hand.dimSub"] = ("الكاميرا تعمل بـ {0} إطاراً فقط — إضاءة أكثر تجعل الحركة أنعم وأدق", "The camera is down to {0} fps — more light makes the pointer smoother"),
             ["hand.denied"] = ("الوصول إلى الكاميرا مغلق", "Camera access is off"),
             ["hand.deniedSub"] = ("انقر لتسمح لتطبيقات سطح المكتب باستخدام الكاميرا", "Click to let desktop apps use the camera"),
             ["hand.noCamera"] = ("لم يتم العثور على كاميرا", "No camera found"),

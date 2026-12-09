@@ -89,8 +89,9 @@ namespace OpenTaskbar.HandControl
                 if (source == null) { Failed?.Invoke("nocamera"); return false; }
                 var fmt = source.SupportedFormats
                     .Where(f => f.VideoFormat != null && f.VideoFormat.Width >= 320 && f.VideoFormat.Width <= 1280)
-                    .OrderBy(f => Math.Abs((int)f.VideoFormat.Width - 640))
-                    .ThenByDescending(f => f.FrameRate.Denominator == 0 ? 0 : (double)f.FrameRate.Numerator / f.FrameRate.Denominator)
+                    .Where(f => f.VideoFormat.Width <= 960)
+                    .OrderByDescending(f => Math.Min(60, f.FrameRate.Denominator == 0 ? 0 : (double)f.FrameRate.Numerator / f.FrameRate.Denominator))
+                    .ThenBy(f => Math.Abs((int)f.VideoFormat.Width - 640))
                     .FirstOrDefault();
                 if (fmt != null) { try { await source.SetFormatAsync(fmt); } catch { } }
                 _reader = await _capture.CreateFrameReaderAsync(source, MediaEncodingSubtypes.Bgra8);
@@ -153,6 +154,23 @@ namespace OpenTaskbar.HandControl
 
         public static bool OnGpu { get; private set; }
 
+        /// <summary>Smoothed time to process one camera frame (ms), for diagnostics.</summary>
+        public double AverageMs { get; private set; }
+        /// <summary>Frames per second actually processed (cameras slow down in dim light).</summary>
+        public double FrameRate { get; private set; }
+        /// <summary>Average picture brightness 0..255 (a dim room makes tracking jittery).</summary>
+        public double Brightness { get; private set; } = -1;
+        private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+        private double _lastFrameAt;
+        private int _frameNo;
+
+        private double MeasureBrightness()
+        {
+            long sum = 0; int n = 0;
+            for (int i = 0; i + 2 < _frame.Length; i += 4 * 97) { sum += (_frame[i] * 29 + _frame[i + 1] * 150 + _frame[i + 2] * 77) >> 8; n++; }
+            return n == 0 ? -1 : (double)sum / n;
+        }
+
         /// <summary>The models ship inside the exe and load straight from memory (nothing written to disk).</summary>
         private static byte[] Resource(string file)
         {
@@ -176,7 +194,14 @@ namespace OpenTaskbar.HandControl
                 if (!ReferenceEquals(bgra, sb)) bgra.Dispose();
                 sb.Dispose();
                 _w = w; _h = h;
+                double now = _clock.Elapsed.TotalSeconds;
+                if (_lastFrameAt > 0) { double fps = 1 / Math.Max(1e-3, now - _lastFrameAt); FrameRate = FrameRate <= 0 ? fps : FrameRate * 0.9 + fps * 0.1; }
+                _lastFrameAt = now;
+                if (++_frameNo % 15 == 0) Brightness = MeasureBrightness();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 Process();
+                double ms = sw.Elapsed.TotalMilliseconds;
+                AverageMs = AverageMs <= 0 ? ms : AverageMs * 0.9 + ms * 0.1;
             }
             catch (Exception ex) { App.Log(ex); }
             finally { Interlocked.Exchange(ref _busy, 0); }

@@ -25,7 +25,7 @@ namespace OpenTaskbar.HandControl
         private static HandMouse _mouse;
         private static Stopwatch _clock;
         private static HandIndicator _indicator;
-        private static bool _starting;
+        private static bool _starting, _lightTipShown;
 
         public static async void Toggle()
         {
@@ -58,6 +58,20 @@ namespace OpenTaskbar.HandControl
             }
             On = true;
             Changed?.Invoke();
+            // a few seconds in: if the room is too dark the camera drops its frame rate and tracking gets
+            // jittery — say so once per session
+            var tracker = _tracker;
+            var check = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
+            check.Tick += (s, e) =>
+            {
+                check.Stop();
+                if (!On || tracker != _tracker || _lightTipShown) return;
+                bool dim = tracker.Brightness >= 0 && tracker.Brightness < 70, slow = tracker.FrameRate > 0 && tracker.FrameRate < 20;
+                if (!dim && !slow) return;
+                _lightTipShown = true;
+                Toast("", L.T("hand.dim"), string.Format(L.T("hand.dimSub"), Math.Round(tracker.FrameRate)), 7);
+            };
+            check.Start();
             Toast("", L.T("hand.on"), L.T("hand.onSub"), 5);
         }
 
@@ -156,6 +170,7 @@ namespace OpenTaskbar.HandControl
                 _ring.Stroke = state switch
                 {
                     HandState.Paused => new SolidColorBrush(Color.FromArgb(0xA0, 0x9A, 0x9A, 0xA0)),
+                    HandState.Warning => new SolidColorBrush(Color.FromRgb(0xFF, 0x9F, 0x0A)),   // edge of the view / weak tracking
                     HandState.Dragging or HandState.Scrolling => new SolidColorBrush(accent),
                     _ => Brushes.White
                 };
@@ -164,7 +179,7 @@ namespace OpenTaskbar.HandControl
             // the dot grows as the fingers close in on a click, so you see it coming
             double d = state switch
             {
-                HandState.Paused => 0,
+                HandState.Paused or HandState.Warning => 0,
                 HandState.Pressing => 16,
                 HandState.Dragging => 20,
                 HandState.Scrolling => 10,
