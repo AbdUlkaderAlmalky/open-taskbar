@@ -14,6 +14,7 @@ namespace OpenTaskbar.HandControl
     /// </summary>
     internal static class HandTest
     {
+        [System.Runtime.InteropServices.DllImport("user32")] private static extern int GetSystemMetrics(int i);
         /// <summary>OpenTaskbar --handsim: scripted hand movements through the gesture engine (dry run).</summary>
         public static void Simulate(Application app)
         {
@@ -132,6 +133,27 @@ namespace OpenTaskbar.HandControl
             }
             double near = Travel(0.06, 1.0), far = Far(0.03, 1.0);
             log.AppendLine($"distance: same arm movement near the camera → {near:0} px, twice as far → {far:0} px");
+
+            // follows the hand: the hand's place in the view = the pointer's place on the screen
+            AppSettings.Current.HandPointerMode = HandPointerMode.Direct;
+            double lx = 0, ly = 0;
+            mouse.Moved += (x, y, s, p) => { lx = x; ly = y; };
+            string Where(double viewX, double viewY)   // where the palm centre is in the (mirrored) view, 0..1
+            {
+                for (int i = 0; i < 25; i++)
+                {
+                    now += 1 / 30.0;
+                    var h = Hand(1.45, 0.95, 0, 1, 0);
+                    double cx = (h.X[0] + h.X[5] + h.X[9] + h.X[13] + h.X[17]) / 5, cy = (h.Y[0] + h.Y[5] + h.Y[9] + h.Y[13] + h.Y[17]) / 5;
+                    double dx = (1 - viewX) * 640 - cx, dy = viewY * 480 - cy;   // camera image is mirrored
+                    for (int k = 0; k < 21; k++) { h.X[k] += (float)dx; h.Y[k] += (float)dy; }
+                    mouse.Update(h, now);
+                }
+                return $"({lx:0}, {ly:0})";
+            }
+            var screen = $"{GetSystemMetrics(0)}x{GetSystemMetrics(1)}";
+            log.AppendLine($"follows the hand (screen {screen}): centre of view → {Where(0.5, 0.45)}, top-right → {Where(0.88, 0.12)}, top-left → {Where(0.12, 0.12)}, bottom-right → {Where(0.88, 0.8)}");
+            mouse.Update(null, now);
             try { File.WriteAllText(Path.Combine(AppSettings.Folder, "handsim.log"), log.ToString()); } catch { }
             app.Shutdown();
         }

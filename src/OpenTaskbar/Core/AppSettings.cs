@@ -166,7 +166,9 @@ namespace OpenTaskbar.Core
         /// <summary>Hand pointer speed multiplier (precise mode).</summary>
         public double HandSpeed { get; set; } = 1.0;
         /// <summary>Precise (mouse-like, with acceleration) or direct (camera view = screen).</summary>
-        public HandControl.HandPointerMode HandPointerMode { get; set; } = HandControl.HandPointerMode.Precise;
+        public HandControl.HandPointerMode HandPointerMode { get; set; } = HandControl.HandPointerMode.Direct;
+        /// <summary>One-time settings updates for hand control (1 = pointer follows the hand by default).</summary>
+        public int HandVersion { get; set; }
         /// <summary>Files parked on the island's shelf.</summary>
         public List<string> Shelf { get; set; } = new();
         public DockSettings Dock { get; set; } = new();
@@ -231,6 +233,7 @@ namespace OpenTaskbar.Core
             }
             // one-time look updates for existing settings
             if (Current.Dock.StyleVersion < 2) MacDockLook(Current.Dock);
+            if (Current.HandVersion < 1) { Current.HandPointerMode = HandControl.HandPointerMode.Direct; Current.HandVersion = 1; }
         }
 
         private static System.Windows.Threading.DispatcherTimer _saveTimer;

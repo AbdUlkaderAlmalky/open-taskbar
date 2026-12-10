@@ -17,7 +17,7 @@ namespace OpenTaskbar.Core
     {
         private static readonly HashSet<string> Skip = new()
         {
-            "FirstRun", "ImportedPins", "AddedDownloadsStack", "Pinned", "Shelf", "WatchedApps", "DataFolder"
+            "FirstRun", "HandVersion", "ImportedPins", "AddedDownloadsStack", "Pinned", "Shelf", "WatchedApps", "DataFolder"
         };
 
         // slider ranges, as offered by the settings window

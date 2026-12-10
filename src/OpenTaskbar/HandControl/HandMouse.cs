@@ -9,7 +9,7 @@ namespace OpenTaskbar.HandControl
 {
     public enum HandClickMode { Pinch, Dip }
     /// <summary>Precise: moves like a mouse with acceleration (slow hand = fine steps). Direct: the camera view maps onto the screen.</summary>
-    public enum HandPointerMode { Precise, Direct }
+    public enum HandPointerMode { Precise, Direct }   // Direct = the pointer follows where the hand is in the camera view
     public enum HandState { None, Pointing, Pressing, Dragging, Scrolling, Paused, Warning }
 
     /// <summary>
@@ -60,6 +60,9 @@ namespace OpenTaskbar.HandControl
         public TargetFinder Targets { get; init; }
         private double _speedPx;   // pointer speed on screen (px/s), smoothed
         private double _quickFistStart = -1, _lastQuickFist = -1;
+        // "follows the hand" mode: the screen it maps onto and the last pointer position
+        private bool _hasMap, _hasAbs;
+        private double _mapL, _mapT, _mapW, _mapH, _absX, _absY, _absT;
 
         /// <summary>Diagnostics: report what would be sent instead of moving / clicking the real mouse.</summary>
         public bool DryRun { get; init; }
@@ -99,28 +102,32 @@ namespace OpenTaskbar.HandControl
                 approach = Math.Clamp((0.75 - near) / (0.75 - 0.32), 0, 1);
             }
             double sx, sy, handY;   // handY: the hand's own height on screen scale (scrolling uses it in both modes)
+
+            // ---- the hand's place in the camera view, mirrored like a selfie (0..1), steadied for both modes
+            double hx = 1 - px / h.Width, hy = py / h.Height;
+            // tremor of a still hand, measured continuously: it sets the smoothing and the dead zone
+            if (_rawHx >= 0)
+            {
+                double jump = Math.Sqrt((hx - _rawHx) * (hx - _rawHx) + (hy - _rawHy) * (hy - _rawHy));
+                if (jump < 0.01) _noise = _noise * 0.97 + jump * 0.03;   // only "still" frames count
+            }
+            _rawHx = hx; _rawHy = hy;
+            _hx.MinCutoff = _hy.MinCutoff = Math.Clamp(1.4 - _noise * 350, 0.45, 1.4);   // shakier camera → smoother filter
+            hx = _hx.Filter(hx, t); hy = _hy.Filter(hy, t);
+            // dead zone: tremor smaller than ~2× the measured noise leaves the pointer exactly where it is
+            double radius = Math.Clamp(_noise * 2.0, 0.0004, 0.005);
+            if (_anchorHx < 0) { _anchorHx = hx; _anchorHy = hy; }
+            double off = Math.Sqrt((hx - _anchorHx) * (hx - _anchorHx) + (hy - _anchorHy) * (hy - _anchorHy));
+            if (off > radius) { double k = (off - radius) / off; _anchorHx += (hx - _anchorHx) * k; _anchorHy += (hy - _anchorHy) * k; }
+            hx = _anchorHx; hy = _anchorHy;
+            var target = Magnet ? Targets?.Current : null;
+            bool holdStill = (_primary && !_dragging) || _secondary || Unsteady;   // deciding a click / weak tracking
+
             if (AppSettings.Current.HandPointerMode == HandPointerMode.Precise)
             {
                 // like a mouse: the hand's movement (not its position) moves the pointer, with acceleration —
-                // slow movements give fine, precise steps, quick ones cross the screen
-                double hx = 1 - px / h.Width, hy = py / h.Height;          // mirrored, 0..1 of the camera view
-                // tremor of a still hand, measured continuously: it sets the smoothing and the dead zone
-                if (_rawHx >= 0)
-                {
-                    double jump = Math.Sqrt((hx - _rawHx) * (hx - _rawHx) + (hy - _rawHy) * (hy - _rawHy));
-                    if (jump < 0.01) _noise = _noise * 0.97 + jump * 0.03;   // only "still" frames count
-                }
-                _rawHx = hx; _rawHy = hy;
-                double cutoff = Math.Clamp(1.4 - _noise * 350, 0.45, 1.4);    // shakier camera → smoother filter
-                _hx.MinCutoff = _hy.MinCutoff = cutoff;
-                hx = _hx.Filter(hx, t); hy = _hy.Filter(hy, t);           // steady the landmarks first
-                // dead zone: tremor smaller than ~2× the measured noise leaves the pointer exactly where it is
-                double radius = Math.Clamp(_noise * 2.0, 0.0004, 0.005);
-                if (_anchorHx < 0) { _anchorHx = hx; _anchorHy = hy; }
-                double off = Math.Sqrt((hx - _anchorHx) * (hx - _anchorHx) + (hy - _anchorHy) * (hy - _anchorHy));
-                if (off > radius) { double k = (off - radius) / off; _anchorHx += (hx - _anchorHx) * k; _anchorHy += (hy - _anchorHy) * k; }
-                hx = _anchorHx; hy = _anchorHy;
-                // the same physical movement gives the same pointer movement whether you sit near or far:
+                // slow movements give fine, precise steps, quick ones cross the screen.
+                // The same physical movement gives the same pointer movement whether you sit near or far:
                 // measure it in "palms" rather than in camera pixels
                 double palmView = palm / h.Width;
                 _palmView = _palmView < 0 ? palmView : _palmView * 0.92 + palmView * 0.08;
@@ -140,10 +147,8 @@ namespace OpenTaskbar.HandControl
                     double baseGain = GetSystemMetrics(0) / 0.85;              // 1× = 85 % of the view crosses the main screen
                     gain *= 1 - 0.85 * approach;                                // fingers closing in on a click: slow right down
                     // sticky targets: over a button / link the pointer slows down, so it is easy to stay on it
-                    var target = Magnet ? Targets?.Current : null;
                     if (target is Rect over && Inside(over, _tx, _ty, 2)) gain *= 0.55;
-                    bool hold = (_primary && !_dragging) || _secondary || Unsteady;   // deciding a click / weak tracking: don't drift
-                    if (!hold && _engaged)
+                    if (!holdStill && _engaged)
                     {
                         double ox = _tx, oy = _ty;
                         _tx = Math.Clamp(_tx + ddx * baseGain * gain, vx, vx + vw - 1);
@@ -164,14 +169,35 @@ namespace OpenTaskbar.HandControl
             }
             else
             {
-                double nx = 1 - px / h.Width, ny = py / h.Height;
-                // the comfortable middle of the camera's view covers the whole desktop
-                nx = Math.Clamp((nx - 0.2) / 0.6, 0, 1);
-                ny = Math.Clamp((ny - (Mode == HandClickMode.Pinch ? 0.2 : 0.14)) / 0.56, 0, 1);
-                sx = _fx.Filter(vx + nx * (vw - 1), t); sy = _fy.Filter(vy + ny * (vh - 1), t);
-                handY = sy;
-            }
-            // ask for the clickable target here while the pointer moves slowly enough for aiming to matter
+                // follows the hand: its place in the camera view is the pointer's place on the screen —
+                // hand at the top right of the view → pointer at the top right of the screen. The middle of
+                // the view (where a hand comfortably moves) covers the whole screen the pointer is on.
+                if (!_hasMap)
+                {
+                    GetCursorPos(out var c);
+                    var mon = Interop.Native.GetMonitor(Interop.Native.MonitorFromPoint(new Interop.Native.POINT { X = c.X, Y = c.Y }, 2));
+                    _mapL = mon.rcMonitor.Left; _mapT = mon.rcMonitor.Top; _mapW = mon.rcMonitor.Width; _mapH = mon.rcMonitor.Height;
+                    _hasMap = true;
+                }
+                double nx = Math.Clamp((hx - 0.12) / 0.76, 0, 1), ny = Math.Clamp((hy - 0.10) / 0.70, 0, 1);
+                double ax = _mapL + nx * (_mapW - 1), ay = _mapT + ny * (_mapH - 1);
+                handY = ay;
+                if (_hasAbs)
+                {
+                    if (holdStill) { ax = _absX; ay = _absY; }
+                    else if (approach > 0) { ax = _absX + (ax - _absX) * (1 - 0.85 * approach); ay = _absY + (ay - _absY) * (1 - 0.85 * approach); }   // click coming: slow down
+                    double v = Math.Sqrt((ax - _absX) * (ax - _absX) + (ay - _absY) * (ay - _absY)) / Math.Max(1e-3, t - _absT);
+                    _speedPx = _speedPx * 0.7 + v * 0.3;
+                }
+                // magnet: moving slowly near a button / link pulls the pointer onto it
+                if (target is Rect r && !_dragging && !holdStill && _speedPx < 260 && TargetFinder.Distance(r, ax, ay) < 14)
+                {
+                    var (gx, gy) = AimPoint(r, ax, ay);
+                    ax += (gx - ax) * 0.6; ay += (gy - ay) * 0.6;
+                }
+                _absX = ax; _absY = ay; _absT = t; _hasAbs = true;
+                sx = ax; sy = ay;
+            }            // ask for the clickable target here while the pointer moves slowly enough for aiming to matter
             Targets?.Query(_hasCursor ? _cursorX : sx, _hasCursor ? _cursorY : sy, Magnet && _engaged && _speedPx < 900);
             _trail.Enqueue((t, sx, sy));
             while (_trail.Count > 0 && t - _trail.Peek().t > 0.5) _trail.Dequeue();
@@ -314,6 +340,7 @@ namespace OpenTaskbar.HandControl
             MoveTo(at.x, at.y, snap: true);
             _lockX = _cursorX; _lockY = _cursorY;
             _tx = _cursorX; _ty = _cursorY;   // precise mode carries on from the rewound spot (no jump after the click)
+            _absX = _cursorX; _absY = _cursorY;   // follow mode holds exactly there
         }
 
         private void Report(double x, double y, HandState s, double progress) => Moved?.Invoke(x, y, s, progress);
@@ -429,6 +456,7 @@ namespace OpenTaskbar.HandControl
             _fx.Reset(); _fy.Reset(); _hx.Reset(); _hy.Reset();
             _relT = -1; _hasTarget = false;   // re-start from wherever the pointer is next time
             _rawHx = _rawHy = _anchorHx = _anchorHy = -1; _palmView = -1;
+            _hasMap = _hasAbs = false;
             _trail.Clear();
             Moved?.Invoke(_cursorX, _cursorY, HandState.None, 0);
         }
