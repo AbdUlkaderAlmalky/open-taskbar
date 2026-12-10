@@ -41,6 +41,8 @@ namespace OpenTaskbar.HandControl
             var ui = Application.Current.Dispatcher;
             _targets = new TargetFinder();
             _mouse = new HandMouse { Targets = _targets };
+            var ind = _indicator;
+            _mouse.Glided += (x, y) => ind.Follow(x, y);   // glide thread: move the ring along with the pointer
             _clock = Stopwatch.StartNew();
             _indicator ??= new HandIndicator();
             _mouse.Moved += (x, y, s, p) => ui.BeginInvoke(new Action(() => { if (On) _indicator.Show(x, y, s, p); }), DispatcherPriority.Render);
@@ -91,6 +93,7 @@ namespace OpenTaskbar.HandControl
             try { _tracker?.Dispose(); } catch { }
             _tracker = null;
             _mouse?.Lost();
+            _mouse?.Dispose();
             _mouse = null;
             _targets?.Dispose();
             _targets = null;
@@ -163,6 +166,17 @@ namespace OpenTaskbar.HandControl
             };
         }
 
+        private volatile int _sizePx = 34;
+
+        /// <summary>Moves the ring from any thread without waiting for the UI (asynchronous window move).</summary>
+        public void Follow(double x, double y)
+        {
+            var h = _hwnd;
+            if (h == IntPtr.Zero || _state == HandState.None) return;
+            int sz = _sizePx;
+            Native.SetWindowPos(h, Native.HWND_TOPMOST, (int)Math.Round(x) - sz / 2, (int)Math.Round(y) - sz / 2, sz, sz, Native.SWP_NOACTIVATE | 0x4000 /*SWP_ASYNCWINDOWPOS*/);
+        }
+
         public void Show(double x, double y, HandState state, double progress)
         {
             if (state == HandState.None) { Hide(); return; }
@@ -193,6 +207,8 @@ namespace OpenTaskbar.HandControl
             int px = (int)Math.Round(x), py = (int)Math.Round(y);
             double dpi = Native.ScaleAt(px, py);
             int sz = (int)Math.Round(Size * dpi);
+            _sizePx = sz;
+            if (state is HandState.Pointing or HandState.Dragging or HandState.Warning) return;   // position comes from Follow (60+ fps)
             if (_hwnd != IntPtr.Zero)
                 Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, px - sz / 2, py - sz / 2, sz, sz, Native.SWP_NOACTIVATE);
         }

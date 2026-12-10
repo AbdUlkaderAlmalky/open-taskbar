@@ -33,6 +33,7 @@ namespace OpenTaskbar.HandControl
                 if (fist) { index = 0.9; middle = 0.9; }
                 P(8, 306, 420 - 150 * index); P(12, 334, 420 - 150 * middle);
                 P(16, 354, fist ? 330 : 205); P(20, 372, fist ? 340 : 240);
+                if (fist) { P(8, 312, 345); P(12, 332, 343); }   // fingertips folded into the palm
                 if (thumbTo > 0) P(4, h.X[thumbTo] + gap * 100, h.Y[thumbTo] - dy);   // thumb tip next to that finger tip
                 else P(4, 255, 330);
                 return h;
@@ -54,6 +55,9 @@ namespace OpenTaskbar.HandControl
             Run("thumb + middle quick pinch (expect right click)", 0.15, 1.45, 1.1, 12, 0.08); Run("release", 0.5, 1.45, 0.95);
             Run("thumb + middle hold, hand moves up (expect scrolling up)", 1.0, 1.45, 1.1, 12, 0.08, 0, -60); Run("release (expect no right click)", 0.5, 1.45, 0.95, 0, 1, -60, -60);
             Run("whole hand closes, thumb near both fingers (expect nothing)", 0.3, 1.2, 1.18, 8, 0.12); Run("open", 0.4, 1.45, 0.95);
+            Run("one quick fist (expect nothing)", 0.25, 0.9, 0.9, 0, 1, 0, 0, true); Run("open", 1.5, 1.45, 0.95);
+            Run("two quick fists (expect center)", 0.25, 0.9, 0.9, 0, 1, 0, 0, true); Run("open", 0.3, 1.45, 0.95);
+            Run("", 0.25, 0.9, 0.9, 0, 1, 0, 0, true); Run("open", 0.5, 1.45, 0.95);
             Run("fist held (expect pause)", 1.2, 0.9, 0.9, 0, 1, 0, 0, true);
             Run("pinch while paused (expect nothing)", 0.15, 1.0, 0.95, 8, 0.08); Run("release", 0.3, 1.0, 0.95);
             Run("index points again: resumes", 0.5, 1.45, 0.95);

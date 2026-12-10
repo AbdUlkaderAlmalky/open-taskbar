@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using OpenTaskbar.Core;
 
@@ -24,7 +25,7 @@ namespace OpenTaskbar.HandControl
     /// The hand only takes over once the index finger points (a resting hand does nothing); holding a
     /// fist for a moment pauses it until the index finger points again.
     /// </summary>
-    internal sealed class HandMouse
+    internal sealed class HandMouse : IDisposable
     {
         private const double HoldForDrag = 0.32;      // seconds a trigger is held before it becomes drag / scroll
         private const double Extended = 1.3;          // tip/joint distance ratio of a clearly straight finger
@@ -58,6 +59,7 @@ namespace OpenTaskbar.HandControl
         /// <summary>Clickable targets near the pointer (aiming help); null = none.</summary>
         public TargetFinder Targets { get; init; }
         private double _speedPx;   // pointer speed on screen (px/s), smoothed
+        private double _quickFistStart = -1, _lastQuickFist = -1;
 
         /// <summary>Diagnostics: report what would be sent instead of moving / clicking the real mouse.</summary>
         public bool DryRun { get; init; }
@@ -184,6 +186,19 @@ namespace OpenTaskbar.HandControl
             if (fist && !_primary && !_secondary) { if (_fistSince < 0) _fistSince = t; } else _fistSince = -1;
             if (_engaged && _fistSince >= 0 && t - _fistSince >= FistToPause) { Release(); _engaged = false; _pointingSince = -1; }
 
+            // two quick fists (close–open, close–open within ~1 s) = pointer back to the middle of the screen
+            if (fist) { if (_quickFistStart < 0) _quickFistStart = t; }
+            else if (_quickFistStart >= 0)
+            {
+                double held = t - _quickFistStart;
+                _quickFistStart = -1;
+                if (held >= 0.05 && held < 0.6)
+                {
+                    if (_lastQuickFist >= 0 && t - _lastQuickFist < 1.2) { _lastQuickFist = -1; CenterPointer(); }
+                    else _lastQuickFist = t;
+                }
+            }
+
             if (!_engaged)
             {
                 if (pointing) { if (_pointingSince < 0) _pointingSince = t; } else _pointingSince = -1;
@@ -254,6 +269,21 @@ namespace OpenTaskbar.HandControl
 
         private static bool Magnet => AppSettings.Current.HandMagnet;
 
+        /// <summary>Puts the pointer in the middle of the screen it is on (and carries on from there).</summary>
+        private void CenterPointer()
+        {
+            Release();
+            GetCursorPos(out var c);
+            var mon = Interop.Native.GetMonitor(Interop.Native.MonitorFromPoint(new Interop.Native.POINT { X = c.X, Y = c.Y }, 2));
+            double cx = mon.rcMonitor.Left + mon.rcMonitor.Width / 2.0, cy = mon.rcMonitor.Top + mon.rcMonitor.Height / 2.0;
+            Injected?.Invoke("center");
+            MoveTo(cx, cy, snap: true);
+            _tx = cx; _ty = cy; _hasTarget = true;
+            _trail.Clear();
+            _fx.Reset(); _fy.Reset();
+            _lockUntil = -1;
+        }
+
         private static bool Inside(Rect r, double x, double y, double margin) =>
             x >= r.Left - margin && x <= r.Right + margin && y >= r.Top - margin && y <= r.Bottom + margin;
 
@@ -279,19 +309,97 @@ namespace OpenTaskbar.HandControl
                 var (gx, gy) = AimPoint(r, at.x, at.y);
                 at = (at.t, gx, gy);
             }
-            MoveTo(at.x, at.y);
+            MoveTo(at.x, at.y, snap: true);
             _lockX = _cursorX; _lockY = _cursorY;
             _tx = _cursorX; _ty = _cursorY;   // precise mode carries on from the rewound spot (no jump after the click)
         }
 
         private void Report(double x, double y, HandState s, double progress) => Moved?.Invoke(x, y, s, progress);
 
-        private void MoveTo(double x, double y)
+        /// <summary>
+        /// Sets where the pointer should be. The camera gives ~30 positions a second; a glide thread moves
+        /// the real pointer towards the latest one ~120 times a second, so it moves smoothly at 60+ fps.
+        /// <paramref name="snap"/> puts it there at once (clicks must land exactly where aimed).
+        /// </summary>
+        private void MoveTo(double x, double y, bool snap = false)
         {
             // ignore sub-pixel trembling
-            if (_hasCursor && Math.Abs(x - _cursorX) < 0.8 && Math.Abs(y - _cursorY) < 0.8) return;
+            if (!snap && _hasCursor && Math.Abs(x - _cursorX) < 0.8 && Math.Abs(y - _cursorY) < 0.8) return;
             _cursorX = x; _cursorY = y; _hasCursor = true;
-            if (!DryRun) SetCursorPos((int)Math.Round(x), (int)Math.Round(y));
+            if (DryRun) return;
+            lock (_glideGate)
+            {
+                _goalX = x; _goalY = y; _gliding = true;
+                if (snap || !_glideHas) { _glideX = x; _glideY = y; _glideHas = true; SetCursorPos((int)Math.Round(x), (int)Math.Round(y)); Glided?.Invoke(x, y); }
+            }
+            if (_glide == null)
+            {
+                _glideRun = true;
+                _glide = new Thread(GlideLoop) { IsBackground = true, Name = "OpenTaskbar.PointerGlide", Priority = ThreadPriority.AboveNormal };
+                _glide.Start();
+            }
+        }
+
+        /// <summary>Where the real pointer is drawn (fires ~120×/s while it glides) — the ring follows this.</summary>
+        public event Action<double, double> Glided;
+
+        private readonly object _glideGate = new();
+        private Thread _glide;
+        private volatile bool _glideRun;
+        private bool _gliding, _glideHas;
+        private double _goalX, _goalY, _glideX, _glideY;
+
+        [DllImport("winmm")] private static extern uint timeBeginPeriod(uint ms);
+        [DllImport("winmm")] private static extern uint timeEndPeriod(uint ms);
+
+        private void GlideLoop()
+        {
+            timeBeginPeriod(1);   // 1 ms sleeps, for an even ~120 Hz
+            try
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                double last = 0;
+                int lastX = int.MinValue, lastY = int.MinValue;
+                while (_glideRun)
+                {
+                    Thread.Sleep(7);
+                    double now = clock.Elapsed.TotalSeconds, dt = Math.Min(0.05, now - last);
+                    last = now;
+                    double x, y;
+                    lock (_glideGate)
+                    {
+                        if (!_gliding || !_glideHas) continue;
+                        // critically damped approach: ~30 ms time constant (one camera frame), no overshoot
+                        double k = 1 - Math.Exp(-dt / 0.03);
+                        _glideX += (_goalX - _glideX) * k;
+                        _glideY += (_goalY - _glideY) * k;
+                        x = _glideX; y = _glideY;
+                    }
+                    int ix = (int)Math.Round(x), iy = (int)Math.Round(y);
+                    if (ix == lastX && iy == lastY) continue;
+                    lastX = ix; lastY = iy;
+                    SetCursorPos(ix, iy);
+                    Glided?.Invoke(x, y);
+                }
+            }
+            finally { timeEndPeriod(1); }
+        }
+
+        /// <summary>The real pointer goes exactly to the current aim before a button event.</summary>
+        private void SnapNow()
+        {
+            if (DryRun || !_hasCursor) return;
+            lock (_glideGate)
+            {
+                _glideX = _goalX = _cursorX; _glideY = _goalY = _cursorY; _glideHas = true;
+                SetCursorPos((int)Math.Round(_cursorX), (int)Math.Round(_cursorY));
+            }
+        }
+
+        public void Dispose()
+        {
+            _glideRun = false;
+            lock (_glideGate) _gliding = false;
         }
 
         private void Release()
@@ -305,8 +413,9 @@ namespace OpenTaskbar.HandControl
         public void Lost()
         {
             Release();
+            lock (_glideGate) { _gliding = false; _glideHas = false; }
             _engaged = false;
-            _pointingSince = _fistSince = -1;
+            _pointingSince = _fistSince = _quickFistStart = _lastQuickFist = -1;
             _lastT = -1;
             _indexBase = _middleBase = Extended;
             _fx.Reset(); _fy.Reset(); _hx.Reset(); _hy.Reset();
@@ -335,12 +444,14 @@ namespace OpenTaskbar.HandControl
 
         private void Button(uint flag)
         {
+            SnapNow();
             Injected?.Invoke(flag switch { 0x2 => "left-down", 0x4 => "left-up", _ => flag.ToString("x") });
             Send(new MOUSEINPUT { dwFlags = flag });
         }
 
         private void Click(uint downFlag, uint upFlag)
         {
+            SnapNow();
             Injected?.Invoke(downFlag == 0x8 ? "right-click" : "left-click");
             Send(new MOUSEINPUT { dwFlags = downFlag }, new MOUSEINPUT { dwFlags = upFlag });
         }
