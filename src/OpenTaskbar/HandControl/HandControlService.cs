@@ -41,8 +41,9 @@ namespace OpenTaskbar.HandControl
             var ui = Application.Current.Dispatcher;
             _targets = new TargetFinder();
             _mouse = new HandMouse { Targets = _targets };
+            _indicator ??= new HandIndicator();   // (created here, on the UI thread, before any camera frame arrives)
             var ind = _indicator;
-            _mouse.Glided += (x, y) => ind.Follow(x, y);   // glide thread: move the ring along with the pointer
+            _mouse.Glided += (x, y) => ind?.Follow(x, y);   // glide thread: move the ring along with the pointer
             _clock = Stopwatch.StartNew();
             _indicator ??= new HandIndicator();
             _mouse.Moved += (x, y, s, p) => ui.BeginInvoke(new Action(() => { if (On) _indicator.Show(x, y, s, p); }), DispatcherPriority.Render);

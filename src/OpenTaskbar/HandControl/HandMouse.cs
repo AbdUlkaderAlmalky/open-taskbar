@@ -330,7 +330,12 @@ namespace OpenTaskbar.HandControl
             lock (_glideGate)
             {
                 _goalX = x; _goalY = y; _gliding = true;
-                if (snap || !_glideHas) { _glideX = x; _glideY = y; _glideHas = true; SetCursorPos((int)Math.Round(x), (int)Math.Round(y)); Glided?.Invoke(x, y); }
+                if (snap || !_glideHas)
+                {
+                    _glideX = x; _glideY = y; _glideHas = true;
+                    SetCursorPos((int)Math.Round(x), (int)Math.Round(y));
+                    try { Glided?.Invoke(x, y); } catch (Exception ex) { App.Log(ex); }
+                }
             }
             if (_glide == null)
             {
@@ -379,9 +384,10 @@ namespace OpenTaskbar.HandControl
                     if (ix == lastX && iy == lastY) continue;
                     lastX = ix; lastY = iy;
                     SetCursorPos(ix, iy);
-                    Glided?.Invoke(x, y);
+                    try { Glided?.Invoke(x, y); } catch (Exception ex) { App.Log(ex); }
                 }
             }
+            catch (Exception ex) { App.Log(ex); }   // never let this thread take the app down
             finally { timeEndPeriod(1); }
         }
 

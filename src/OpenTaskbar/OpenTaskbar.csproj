@@ -13,7 +13,7 @@
     <RootNamespace>OpenTaskbar</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.3.4</Version>
+    <Version>1.3.5</Version>
     <Product>OpenTaskbar</Product>
     <Description>Glass dock and Dynamic Island for Windows</Description>
     <TieredPGO>true</TieredPGO>

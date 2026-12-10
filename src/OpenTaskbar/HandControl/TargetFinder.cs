@@ -45,6 +45,8 @@ namespace OpenTaskbar.HandControl
         {
             while (_run)
             {
+                try
+                {
                 if (!_active) { Set(null); Thread.Sleep(80); continue; }
                 double x, y;
                 lock (_gate) { x = _qx; y = _qy; }
@@ -52,6 +54,8 @@ namespace OpenTaskbar.HandControl
                 try { found = Find(x, y); } catch { }
                 Set(found);
                 Thread.Sleep(66);
+                }
+                catch (Exception ex) { App.Log(ex); Thread.Sleep(200); }   // never let this thread take the app down
             }
         }
 
