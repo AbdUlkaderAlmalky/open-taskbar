@@ -163,6 +163,8 @@ namespace OpenTaskbar.Core
         public bool HandRightClick { get; set; } = true;
         /// <summary>Aiming help: buttons and links are sticky and pull the pointer, near-miss clicks land on them.</summary>
         public bool HandMagnet { get; set; } = true;
+        /// <summary>Hand pointer speed multiplier (precise mode).</summary>
+        public double HandSpeed { get; set; } = 1.0;
         /// <summary>Precise (mouse-like, with acceleration) or direct (camera view = screen).</summary>
         public HandControl.HandPointerMode HandPointerMode { get; set; } = HandControl.HandPointerMode.Precise;
         /// <summary>Files parked on the island's shelf.</summary>

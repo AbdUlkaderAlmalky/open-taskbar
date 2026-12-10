@@ -215,6 +215,7 @@ namespace OpenTaskbar.Core
             ["handMode"] = ("طريقة النقر باليد", "Hand click gesture"),
             ["hm.Pinch"] = ("قرص بالإبهام", "Pinch"),
             ["handPointer"] = ("حركة المؤشر باليد", "Hand pointer"),
+            ["handSpeed"] = ("سرعة المؤشر باليد", "Hand pointer speed"),
             ["handMagnet"] = ("مساعدة التصويب: جذب المؤشر نحو الأزرار والروابط", "Aiming help: buttons and links attract the pointer"),
             ["hp.Precise"] = ("دقيقة (كالماوس)", "Precise (like a mouse)"),
             ["hp.Direct"] = ("مباشرة", "Direct"),

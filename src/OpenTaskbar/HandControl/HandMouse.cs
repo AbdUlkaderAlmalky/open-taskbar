@@ -124,7 +124,7 @@ namespace OpenTaskbar.HandControl
                 // measure it in "palms" rather than in camera pixels
                 double palmView = palm / h.Width;
                 _palmView = _palmView < 0 ? palmView : _palmView * 0.92 + palmView * 0.08;
-                double scale = 0.16 / Math.Clamp(_palmView, 0.05, 0.4);   // 0.16 ≈ palm at arm's length
+                double scale = Math.Clamp(0.16 / Math.Max(_palmView, 0.02), 0.7, 1.4);   // 0.16 ≈ palm at arm's length; bounded either way
                 if (_relT < 0 || !_hasTarget)
                 {
                     if (!_hasTarget) { GetCursorPos(out var c); _tx = c.X; _ty = c.Y; _hasTarget = true; }
@@ -133,9 +133,11 @@ namespace OpenTaskbar.HandControl
                 {
                     double ddx = (hx - _lastHx) * scale, ddy = (hy - _lastHy) * scale, step = Math.Max(1e-3, t - _relT);
                     double speed = Math.Sqrt(ddx * ddx + ddy * ddy) / step;     // view widths per second
-                    double s = Math.Clamp((speed - 0.05) / (0.9 - 0.05), 0, 1);
-                    double gain = 0.38 + (3.0 - 0.38) * s * s * (3 - 2 * s);      // smoothstep: 0.38× … 3×
-                    double baseGain = GetSystemMetrics(0) / 0.6;               // 1× = 60 % of the view crosses the main screen
+                    // gentle curve: only clearly fast movements accelerate, and not by much
+                    double s = Math.Clamp((speed - 0.12) / (1.6 - 0.12), 0, 1);
+                    double gain = 0.35 + (1.8 - 0.35) * s * s * (3 - 2 * s);      // smoothstep: 0.35× … 1.8×
+                    gain *= Math.Clamp(AppSettings.Current.HandSpeed, 0.3, 2.5);  // your own speed preference
+                    double baseGain = GetSystemMetrics(0) / 0.85;              // 1× = 85 % of the view crosses the main screen
                     gain *= 1 - 0.85 * approach;                                // fingers closing in on a click: slow right down
                     // sticky targets: over a button / link the pointer slows down, so it is easy to stay on it
                     var target = Magnet ? Targets?.Current : null;
